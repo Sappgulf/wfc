@@ -243,3 +243,26 @@ install: wfc
 	interactive-check interactive-asan-check performance-check perf-check \
 	quality-benchmark large-benchmark thermo-env graphics-smoke audio-smoke visual-regression accelerated-check doctor sweep fuzz \
 	macos-bundle macos-tarball
+
+# Atlas is offline and has no package-manager dependencies.
+ATLAS_BUILD = .atlas-build
+ATLAS_WEB = $(ATLAS_BUILD)/atlas.html
+ATLAS_NATIVE = $(ATLAS_BUILD)/wfc-atlas
+
+$(ATLAS_WEB): atlas/index.html atlas/engine.js atlas/app.js atlas/style.css atlas/build.py
+	python3 atlas/build.py $@
+
+$(ATLAS_NATIVE): atlas/Atlas.swift
+	mkdir -p $(ATLAS_BUILD)
+	swiftc -O -o $@ $<
+
+atlas: $(ATLAS_WEB)
+
+atlas-app: $(ATLAS_WEB) $(ATLAS_NATIVE)
+	$(ATLAS_NATIVE) $(ATLAS_WEB)
+
+atlas-check: $(ATLAS_WEB)
+	node --check atlas/app.js
+	node --test atlas/engine.test.js
+
+.PHONY: atlas atlas-app atlas-check

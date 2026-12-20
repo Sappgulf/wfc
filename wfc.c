@@ -282,6 +282,28 @@ static bool studio_session_write_metadata(void) {
     return ok;
 }
 
+/* A solved terminal world can be used as an immutable reference layer in Atlas. */
+static bool export_atlas_source(const char *path) {
+    if (!dom_ || W_ <= 0 || H_ <= 0 || (size_t)W_ * H_ > 65536) return false;
+    char temp[WFC_ARTIFACT_TEMP_CAP];
+    FILE *out = wfc_artifact_open(path, temp, sizeof temp);
+    if (!out) return false;
+    fprintf(out, "{\"format\":\"wfc-atlas-source\",\"version\":1,\"mode\":\"%s\","
+                 "\"seed\":\"%llu\",\"width\":%d,\"height\":%d,\"cells\":[",
+            mode_name(), (unsigned long long)g_seed, W_, H_);
+    for (int y = 0; y < H_; y++) for (int x = 0; x < W_; x++) {
+        int i = IDX(x, y);
+        int tile = pc64(dom_[i]) == 1 ? __builtin_ctzll(dom_[i]) : -1;
+        RGB color = img_px(x, y, 4, 4, 8);
+        fprintf(out, "%s[%d,\"#%02x%02x%02x\",%d]", i ? "," : "",
+                tile, color.r, color.g, color.b, studio_pin_[i] ? 1 : 0);
+    }
+    bool ok = fputs("]}\n", out) != EOF && !ferror(out);
+    if (ok) return wfc_artifact_commit(out, temp, path);
+    wfc_artifact_abort(out, temp);
+    return false;
+}
+
 static bool studio_session_save(void) {
     if (!g_session_enabled) return world_save_file(g_world_path);
     if (g_session_dir[0] && !wfc_session_ensure_dir(g_session_dir)) return false;
@@ -381,6 +403,7 @@ int main(int argc, char **argv) {
     }
     char inspect_path[512] = {0};
 #define NEXTV() (++i < argc ? argv[i] : (fprintf(stderr, "missing value for %s\n", argv[i - 1]), exit(2), (char *)NULL))
+    char atlas_source[512] = {0};
     for (int i = 1; i < argc; i++) {
         if (argv[i][0] != '-' && i == 1) {
             size_t len = strlen(argv[i]);
@@ -652,6 +675,9 @@ int main(int argc, char **argv) {
             }
             g_workspace = true;
         }
+        else if (!strcmp(argv[i], "--atlas-source")) {
+            if (!copy_path_arg(atlas_source, sizeof atlas_source, NEXTV(), "--atlas-source")) return 2;
+        }
         else if (!strcmp(argv[i], "--replay")) {
             if (!copy_path_arg(g_replay_path, sizeof g_replay_path, NEXTV(), "--replay")) return 2;
         }
@@ -677,6 +703,7 @@ int main(int argc, char **argv) {
                    "  --report FILE.json               quality + thermo + studio report\n"
                    "  --studio                         open the editing workspace\n"
                    "  --project FILE.wfcp             project save path (writes on headless runs)\n"
+                   "  --atlas-source FILE.json         export a terminal world reference for Atlas\n"
                    "  --replay FILE.html               export a self-contained, scrub-able replay\n"
                    "  --world-file FILE                W/L interactive world snapshot path\n"
                    "  --session FILE                   W/L snapshot plus UI metadata sidecar\n"
@@ -818,7 +845,7 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    bool tty = isatty(STDOUT_FILENO);
+    bool tty = isatty(STDOUT_FILENO) && !atlas_source[0];
     if (!tty) clock_freeze_for_export();
     g_is_tty = tty;
     if (!g_seed_set) g_seed = (uint64_t)time(NULL) * 2654435761u + (uint64_t)getpid();
@@ -957,6 +984,10 @@ int main(int argc, char **argv) {
         }
         if (g_report_path[0] && !save_report(g_report_path)) {
             fprintf(stderr, "failed to write report %s: %s\n", g_report_path, strerror(errno));
+            return 1;
+        }
+        if (atlas_source[0] && !export_atlas_source(atlas_source)) {
+            fprintf(stderr, "failed to write Atlas reference %s\n", atlas_source);
             return 1;
         }
         if (g_replay_path[0] && !export_replay(g_replay_path)) {

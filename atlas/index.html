@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WFC Atlas</title>
+<style>
+/* ATLAS_CSS */
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="logo" href="#map"><span aria-hidden="true">▦</span> WFC Atlas</a>
+  <div class="bar-actions">
+    <label class="seed">Seed <input id="seed" type="number" step="1" value="4242"></label>
+    <button id="generate">Regenerate</button>
+    <button id="save">Save project</button>
+    <label class="file">Open<input id="open" type="file" accept=".atlas,.json"></label>
+  </div>
+</header>
+<main>
+<aside aria-label="Map editing">
+  <section>
+    <h2>Map tools</h2>
+    <div id="tools" class="toolset" role="group" aria-label="Brush">
+      <button data-tool="waypoint" aria-pressed="true">Waypoint</button><button data-tool="pan">Pan</button>
+      <button data-tool="block">Forbidden</button><button data-tool="reserve">Open space</button>
+      <button data-tool="prefer">Prefer route</button><button data-tool="gradient">Gradient</button>
+      <button data-tool="pin">Pin tile</button><button data-tool="erase">Erase mask</button>
+    </div>
+    <label>Radius <input id="radius" type="range" min="0" max="5" value="1"></label>
+    <label>Strength <input id="strength" type="range" min="-1" max="1" step=".05" value=".65"></label>
+    <label>Pinned tile <select id="pin-tile"></select></label>
+  </section>
+  <section>
+    <h2>Layers</h2>
+    <div id="layers" class="checks">
+      <label><input type="checkbox" value="terrain" checked>Terrain</label>
+      <label><input type="checkbox" value="towns" checked>Settlements</label>
+      <label><input type="checkbox" value="roads" checked>Roads</label>
+      <label><input type="checkbox" value="routes" checked>Routes</label>
+      <label><input type="checkbox" value="masks" checked>Constraints</label>
+      <label><input type="checkbox" value="pack">Rule sample</label>
+      <label><input type="checkbox" value="source" checked>Terminal world</label>
+    </div>
+    <label>Grid <select id="grid"><option value="square">Square</option><option value="hex">Hex</option></select></label>
+    <label>Forest density <input id="density" type="range" min="0" max="1" step=".05" value=".5"></label>
+    <button id="settle">Connect settlements</button>
+    <button id="lock-chunk">Lock this chunk</button>
+  </section>
+</aside>
+<section class="map" id="map" aria-label="World canvas">
+  <div class="map-head">
+    <div><h1>World canvas</h1><output id="location">Chunk 0, 0</output></div>
+    <div class="map-actions">
+      <button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-in" aria-label="Zoom in">+</button><button id="home">Center</button>
+    </div>
+  </div>
+  <div class="canvas-wrap">
+    <canvas id="canvas" width="1000" height="720" tabindex="0" aria-label="Interactive map. Arrow keys pan. Enter places a waypoint at the center."></canvas>
+    <canvas id="minimap" width="122" height="122" aria-label="Chunk overview"></canvas>
+  </div>
+  <div class="map-foot">
+    <output id="status" role="status">Place two waypoints to plan a route.</output>
+    <output id="cell">—</output>
+  </div>
+</section>
+<aside class="inspector" aria-label="Project inspector">
+  <nav id="tabs" aria-label="Inspector tabs">
+    <button data-tab="route" aria-pressed="true">Routes</button>
+    <button data-tab="tiles">Rules</button>
+    <button data-tab="shots">Shots</button>
+    <button data-tab="share">Project</button>
+  </nav>
+  <section id="route">
+    <h2>Route planner</h2>
+    <label>Type <select id="route-kind"><option value="rail">Rail</option><option value="road">Road</option><option value="water">Water</option><option value="circuit">Circuit</option></select></label>
+    <label>Elevation <select id="route-level"><option value="surface">Surface</option><option value="bridge">Bridge</option><option value="tunnel">Tunnel</option></select></label>
+    <ol id="waypoints" aria-label="Waypoints"></ol>
+    <div class="toolset"><button id="preview" class="primary">Preview route</button><button id="commit-route">Keep route</button></div>
+    <button id="clear-points">Clear waypoints</button>
+    <div id="repair" hidden>
+      <h3>Repair options</h3>
+      <p id="reason"></p>
+      <button id="try-bridge">Preview bridge</button>
+      <button id="relax-masks">Preview mask changes</button>
+    </div>
+    <h3>Saved routes</h3>
+    <ul id="routes"></ul>
+    <h3>Simulation</h3>
+    <div class="toolset"><button id="play">Play</button><button id="step">Step</button></div>
+    <label>Tick <input id="sim-seek" type="range" min="0" max="120" value="0"></label>
+    <output id="sim-state"></output>
+  </section>
+  <section id="tiles" hidden>
+    <h2>Tile rules</h2>
+    <label>Tile <select id="tiles-list"></select></label>
+    <label>Name <input id="tile-name" maxlength="40"></label>
+    <label>Color <input id="tile-color" type="color"></label>
+    <div class="tile-editor">
+      <canvas id="tile-art" width="128" height="128" tabindex="0" aria-label="Eight by eight tile drawing. Arrow keys select a pixel. Enter paints it."></canvas>
+      <div><p>Draw with the tile color, or erase pixels.</p><button id="tile-erase" aria-pressed="false">Erase pixels</button></div>
+    </div>
+    <label>Weight <input id="tile-weight" type="number" min=".1" max="1000" step=".1"></label>
+    <label>Connectors <input id="tile-edges" aria-describedby="edge-help"></label>
+    <p id="edge-help"></p>
+    <div class="toolset"><button id="tile-update">Apply tile</button><button id="tile-add">Add tile</button><button id="tile-rotate">Add rotation</button><button id="tile-remove">Remove tile</button></div>
+    <label class="file">Load pack<input id="pack-open" type="file" accept=".json"></label><button id="pack-save">Save pack</button>
+    <h3>Learn from an image</h3>
+    <label>Sample size <input id="sample-size" type="number" min="2" max="12" value="8"></label>
+    <label>Patch size <select id="patch-size"><option value="1">1 cell</option><option value="3">3 × 3</option></select></label>
+    <label class="check"><input id="symmetry" type="checkbox">Rotate adjacency</label>
+    <label class="file">Import image<input id="learn" type="file" accept="image/*"></label>
+    <h3>Collapse field guide</h3>
+    <button id="solve-rules" class="primary">Solve sample</button><button id="next-event">Next decision</button>
+    <label>Step <input id="event-seek" type="range" min="0" max="0" value="0"></label>
+    <output id="event-text"></output>
+  </section>
+  <section id="shots" hidden>
+    <h2>Director</h2>
+    <label>Duration (seconds) <input id="duration" type="number" min="2" max="30" value="6"></label>
+    <label>Playhead <input id="time" type="range" min="0" max="6" step=".05" value="0"></label>
+    <label>Track <select id="shot-track"><option value="all">All tracks</option><option value="camera">Camera</option><option value="lighting">Lighting</option><option value="audio">Audio mix</option></select></label>
+    <label>Transition <select id="ease"><option value="smooth">Ease in/out</option><option value="linear">Linear</option><option value="cut">Cut</option></select></label>
+    <label>Lighting <select id="light"><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select></label>
+    <label>Audio mix <input id="volume" type="range" min="0" max=".8" step=".05" value=".15"></label>
+    <button id="keyframe">Capture camera and mix</button>
+    <ol id="keyframes"></ol>
+    <div class="toolset"><button id="play-shot">Play sequence</button><button id="film" class="primary">Export video</button></div>
+  </section>
+  <section id="share" hidden>
+    <h2>Project tree</h2>
+    <label>Branch name <input id="branch-name" placeholder="New alignment" maxlength="48"></label>
+    <button id="branch-add">Save branch</button>
+    <ul id="branches"></ul>
+    <output id="diff"></output>
+    <div id="comparison" class="comparison" hidden>
+      <figure><canvas id="current-map" width="108" height="108"></canvas><figcaption>Current</figcaption></figure>
+      <figure><canvas id="branch-map" width="108" height="108"></canvas><figcaption id="comparison-name">Branch</figcaption></figure>
+    </div>
+    <h3>Batch seeds</h3>
+    <label>Attempts <input id="batch-count" type="number" min="2" max="250" value="24"></label>
+    <button id="batch">Rank seeds</button>
+    <div id="batch-results"></div>
+    <button id="batch-save" disabled>Export ranked data</button>
+    <button id="contact-sheet" disabled>Export contact sheet</button>
+    <h3>Export</h3>
+    <button id="tiled">Download Tiled map and tiles</button>
+    <button id="share-html" class="primary">Export interactive HTML</button>
+    <button id="fork">Fork project file</button>
+  </section>
+</aside>
+</main>
+<script id="atlas-data" type="application/json">null</script>
+<script id="atlas-engine">
+/* ATLAS_ENGINE */
+</script>
+<script id="atlas-app">
+/* ATLAS_APP */
+</script>
+</body>
+</html>

@@ -12,6 +12,51 @@ make
 The mode registry is authoritative. Run `./wfc --list-modes` for the current
 37 names, or `./wfc --modes` for each name, family, musical key, and design note.
 
+## Atlas desktop workspace
+
+```sh
+make atlas-app    # macOS native window, stays attached to the terminal
+make atlas        # offline editor at .atlas-build/atlas.html
+make atlas-check  # deterministic rules, routing, simulation and export tests
+```
+
+Atlas is an offline map editor with its own portable `.atlas` projects.
+It accepts an existing WFC world as a reference layer without changing the
+source snapshot. From a terminal, run:
+
+```sh
+./wfc world.wfcp --atlas-source rail-reference.json
+```
+
+Open the JSON through Atlas **Open**. Toggle **Terminal world** to compare
+against the procedural Atlas terrain. The terminal tool continues to use
+`.wfcp` projects.
+
+- **Map and constraints.** Choose square or axial hex cells. Pan with the Pan
+  tool, Shift-drag, or canvas arrow keys. Shift+arrows cross a whole 24-cell
+  chunk. Lock a chunk to keep its terrain across seeds. Brush individual
+  tiles, forbidden areas, reserved open areas, route preferences or density
+  gradients. Connect settlements to build a road layer over the terrain.
+- **Routes and simulation.** Place ordered waypoints and preview a surface,
+  bridge or tunnel route. The planner routes around forbidden cells and can
+  preview a bridge or precise mask changes when a route is blocked. Keep a
+  route to run or step trains, road traffic, water and circuit pulses. Rail
+  and road signals reserve cells independently by elevation.
+- **Rules and learning.** Draw an 8×8 tile, define connector labels and weights,
+  and add rotations in Rules. Import a small image sample to learn neighbor
+  relationships, optionally using 3×3 patterns and rotational symmetry.
+  Solve a 12×12 sample and inspect each collapse, propagation or contradiction.
+- **Shots.** Record camera, light and audio mix on independent tracks with
+  linear motion, eased transitions or cuts. Video export uses the local
+  browser encoder for WebM or MP4, depending on support, and includes the
+  procedural audio track.
+- **Branches and exports.** Save named branches, compare a branch beside the
+  current chunk, and highlight changed cells. Rank up to 250 seeds against
+  saved route constraints and export a contact sheet or ranking data. The
+  Tiled ZIP includes terrain, collision, spawn markers, a route graph and its
+  tileset PNG. Interactive HTML embeds the project, simulation position, and
+  rule replay so recipients can toggle layers, inspect cells or fork a copy.
+
 ## Studio workspace
 
 Run `./wfc --studio --mode rail` or press `V` in a single classic world to
