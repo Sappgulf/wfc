@@ -57,6 +57,23 @@ test("hex uses axial neighbors and directed mask preference", () => {
   assert.ok(world.masks["1,1"].bias > world.masks["3,1"].bias);
 });
 
+test("guided route preview prefers the surface, uses a bridge for water and respects masks", () => {
+  const world = A.newProject();
+  const from = { x: 0, y: 0 }, to = { x: 1, y: 0 };
+  A.paint(world, 0, 0, 0, "pin", 2, 1);
+  A.paint(world, 1, 0, 0, "pin", 2, 1);
+  assert.equal(A.previewTrainRoute(world, [from, to]).level, "surface");
+  A.paint(world, 0, 0, 0, "pin", 0, 1);
+  const bridge = A.previewTrainRoute(world, [from, to]);
+  assert.equal(bridge.level, "bridge");
+  assert.equal(bridge.kind, "rail");
+  assert.deepEqual(bridge.path, [from, to]);
+  A.paint(world, 0, 0, 0, "block", 0, 1);
+  const blocked = A.previewTrainRoute(world, [from, to]);
+  assert.equal(blocked.ok, false);
+  assert.equal(world.routes.length, 0);
+});
+
 test("rules produce deterministic collapse and diagnose impossible connectors", () => {
   const pack = A.defaultPack("square");
   const first = A.solvePack(pack, 18, 8);

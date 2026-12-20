@@ -303,6 +303,15 @@ const Atlas = (() => {
     return { ok: true, path, cost, visited, discovered, blockers: [] };
   }
 
+  function previewTrainRoute(project, points) {
+    const surface = { kind: "rail", level: "surface" };
+    const first = planRoute(project, points, surface);
+    if (first.ok) return { ...first, ...surface, points };
+    const bridge = { ...surface, level: "bridge" };
+    const fallback = planRoute(project, points, bridge);
+    return fallback.ok ? { ...fallback, ...bridge, points } : first;
+  }
+
   function repairOptions(project, points, options) {
     const bridge = planRoute(project, points, { ...options, level: "bridge" });
     const relaxed = planRoute(project, points, { ...options, allowRepair: true });
@@ -600,7 +609,7 @@ const Atlas = (() => {
   }
 
   return { SIZE, TERRAIN, PALETTE, HEX, SQUARE, key, edgeKey, same, hash, copy, clamp, newProject, validateSource, validateGoal,
-    validateProject, cellAt, pinChunk, paint, planRoute, repairOptions, reroute, settlements,
+    validateProject, cellAt, pinChunk, paint, planRoute, previewTrainRoute, repairOptions, reroute, settlements,
     buildRoads, validatePack, defaultPack, rotateTile, solvePack, learnImage, shotAt,
     simulation, simulate, batch, tiled };
 })();

@@ -20,6 +20,15 @@ make atlas        # offline editor at .atlas-build/atlas.html
 make atlas-check  # deterministic rules, routing, simulation and export tests
 ```
 
+Atlas opens in **Watch** with an animated WFC world. Choose from the 37 worlds
+in the library, use the arrows or **Shuffle**, and turn on **Auto-next** to
+cycle through worlds. Pause or scrub the frame slider, or choose **Regrow**
+to replay the collapse. **New seed** generates a fresh world in the macOS
+app. The offline browser build includes two rendered seeds for each world.
+
+Choose **Edit** to open the map editor. **All tools** opens the full editor,
+and **Simple view** returns to the map without changing the project.
+
 Atlas is an offline map editor with its own portable `.atlas` projects.
 It accepts an existing WFC world as a reference layer without changing the
 source snapshot. From a terminal, run:
@@ -59,7 +68,7 @@ against the procedural Atlas terrain. The terminal tool continues to use
 
 ## World Lab and shared projects
 
-Use **Lab** in Atlas or open the same editable project in WFC Terminal. The
+Choose **All tools → Lab** in Atlas or open the same editable project in WFC Terminal. The
 terminal editor needs Node.js 18 or newer and the source checkout. It shares
 the generator and project validation with the macOS and offline browser
 editors.

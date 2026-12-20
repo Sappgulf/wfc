@@ -4,16 +4,20 @@ import WebKit
 
 final class AtlasApplication: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private let document: URL
+    private let engine: URL?
+    private var previewProcess: Process?
     private var window: NSWindow?
     private var downloadActive = false
 
-    init(document: URL) {
+    init(document: URL, engine: URL?) {
         self.document = document.standardizedFileURL
+        self.engine = engine
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(self, name: "saveFile")
+        if engine != nil { configuration.userContentController.add(self, name: "renderWorld") }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         let window = NSWindow(
@@ -22,7 +26,7 @@ final class AtlasApplication: NSObject, NSApplicationDelegate, WKNavigationDeleg
             backing: .buffered,
             defer: false
         )
-        window.title = "WFC Atlas"
+        window.title = "WFC — World Player"
         window.minSize = NSSize(width: 620, height: 420)
         window.contentView = view
         window.center()
@@ -49,13 +53,68 @@ final class AtlasApplication: NSObject, NSApplicationDelegate, WKNavigationDeleg
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        if previewProcess?.isRunning == true { previewProcess?.terminate() }
+    }
+
+    private func renderWorld(_ message: WKScriptMessage) {
+        guard let engine, let view = message.webView,
+              let payload = message.body as? [String: String],
+              let mode = payload["mode"], !mode.isEmpty, mode.utf8.count <= 24,
+              mode.utf8.allSatisfy({ (97...122).contains($0) }),
+              let text = payload["seed"], let seed = UInt32(text),
+              let request = payload["request"], UInt64(request) != nil else { return }
+
+        func deliver(_ png: String) {
+            view.callAsyncJavaScript(
+                "window.receiveWorldSheet(request, png)",
+                arguments: ["request": request, "png": png],
+                in: nil, in: .page, completionHandler: nil
+            )
+        }
+
+        if previewProcess?.isRunning == true { previewProcess?.terminate() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wfc-scene-" + UUID().uuidString)
+        let output = folder.appendingPathComponent("preview.png")
+        let process = Process()
+        process.executableURL = engine
+        process.arguments = ["--mode", mode, "--seed", String(seed), "--w", "28", "--h", "16",
+                             "--watch-sheet", output.path]
+        var environment = ProcessInfo.processInfo.environment
+        environment["HOME"] = folder.path
+        process.environment = environment
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] finished in
+            let bytes = finished.terminationStatus == 0 ? try? Data(contentsOf: output) : nil
+            try? FileManager.default.removeItem(at: folder)
+            DispatchQueue.main.async {
+                guard self?.previewProcess === finished else { return }
+                self?.previewProcess = nil
+                deliver(bytes?.base64EncodedString() ?? "")
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            try process.run()
+            previewProcess = process
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            deliver("")
+        }
+    }
+
     func userContentController(
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) {
         guard message.frameInfo.isMainFrame,
               let source = message.frameInfo.request.url, source.isFileURL,
-              URL(fileURLWithPath: source.path).standardizedFileURL == document,
-              !downloadActive, let window, let payload = message.body as? [String: String],
+              URL(fileURLWithPath: source.path).standardizedFileURL == document else { return }
+        if message.name == "renderWorld" {
+            renderWorld(message)
+            return
+        }
+        guard !downloadActive, let window, let payload = message.body as? [String: String],
               let name = payload["name"], !name.isEmpty,
               name == URL(fileURLWithPath: name).lastPathComponent,
               let encoded = payload["data"], encoded.utf8.count <= 160_000_000,
@@ -78,8 +137,8 @@ final class AtlasApplication: NSObject, NSApplicationDelegate, WKNavigationDeleg
     }
 }
 
-guard CommandLine.arguments.count == 2 else {
-    fputs("usage: wfc-atlas PATH_TO_ATLAS_HTML\n", stderr)
+guard (2...3).contains(CommandLine.arguments.count) else {
+    fputs("usage: wfc-atlas PATH_TO_ATLAS_HTML [WFC_EXECUTABLE]\n", stderr)
     exit(2)
 }
 let html = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -88,7 +147,9 @@ guard FileManager.default.isReadableFile(atPath: html.path) else {
     exit(1)
 }
 let application = NSApplication.shared
-let delegate = AtlasApplication(document: html)
+let engine = CommandLine.arguments.count == 3
+    ? URL(fileURLWithPath: CommandLine.arguments[2]).standardizedFileURL : nil
+let delegate = AtlasApplication(document: html, engine: engine)
 application.setActivationPolicy(.regular)
 application.delegate = delegate
 application.run()

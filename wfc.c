@@ -59,6 +59,7 @@
 #include "wfc_audio.h"
 #include "wfc_thermo.h"
 #include "wfc_ui.h"
+#include "wfc_player.h"
 
 /* ---------------- main ---------------- */
 #define WFC_VERSION "0.6.0"
@@ -283,6 +284,47 @@ static bool studio_session_write_metadata(void) {
 }
 
 /* A solved terminal world can be used as an immutable reference layer in Atlas. */
+/* A fixed-size sheet lets the viewer seek and pause without GIF decoder
+ * behavior. The first frames show the solve; the rest show its live art. */
+static bool export_watch_sheet(const char *path) {
+    enum { FRAME_W = 256, FRAME_H = 144, COLS = 8, ROWS = 4,
+           GROW_FRAMES = 8, FRAME_COUNT = COLS * ROWS, SEAM_FRAMES = 4 };
+    const int width = FRAME_W * COLS, height = FRAME_H * ROWS;
+    uint8_t *pixels = malloc((size_t)width * height * 3);
+    if (!pixels) return false;
+    uint64_t *solved = dom_;
+    double phase = g_clock_frozen_ms;
+    bool clock_was_frozen = g_clock_frozen;
+    g_clock_frozen = true;
+    for (int frame = 0; frame < FRAME_COUNT; frame++) {
+        dom_ = frame < GROW_FRAMES && hist_len_ > 0 ?
+            hist_bufs_[frame * hist_len_ / GROW_FRAMES] : solved;
+        g_clock_frozen_ms = phase + frame * 84.0;
+        int left = frame % COLS * FRAME_W, top = frame / COLS * FRAME_H;
+        double time = g_clock_frozen_ms * .001;
+        for (int y = 0; y < FRAME_H; y++) for (int x = 0; x < FRAME_W; x++) {
+            RGB c = player_pixel(x, y, FRAME_W, FRAME_H, time);
+            if (frame >= FRAME_COUNT - SEAM_FRAMES) {
+                size_t start = ((size_t)(GROW_FRAMES / COLS * FRAME_H + y) * width +
+                                GROW_FRAMES % COLS * FRAME_W + x) * 3;
+                RGB first = {pixels[start], pixels[start + 1], pixels[start + 2]};
+                double mix = (double)(frame - FRAME_COUNT + SEAM_FRAMES + 1) / (SEAM_FRAMES + 1);
+                c = lerp(c, first, player_smooth(mix));
+            }
+            size_t offset = ((size_t)(top + y) * width + left + x) * 3;
+            pixels[offset] = c.r;
+            pixels[offset + 1] = c.g;
+            pixels[offset + 2] = c.b;
+        }
+    }
+    dom_ = solved;
+    g_clock_frozen = clock_was_frozen;
+    g_clock_frozen_ms = phase;
+    bool ok = player_write_png(path, pixels, width, height);
+    free(pixels);
+    return ok;
+}
+
 static bool export_atlas_source(const char *path) {
     if (!dom_ || W_ <= 0 || H_ <= 0 || (size_t)W_ * H_ > 65536) return false;
     char temp[WFC_ARTIFACT_TEMP_CAP];
@@ -444,7 +486,7 @@ int main(int argc, char **argv) {
     }
     char inspect_path[512] = {0};
 #define NEXTV() (++i < argc ? argv[i] : (fprintf(stderr, "missing value for %s\n", argv[i - 1]), exit(2), (char *)NULL))
-    char atlas_source[512] = {0};
+    char atlas_source[512] = {0}, watch_sheet[512] = {0};
     for (int i = 1; i < argc; i++) {
         if (argv[i][0] != '-' && i == 1) {
             size_t len = strlen(argv[i]);
@@ -716,6 +758,9 @@ int main(int argc, char **argv) {
             }
             g_workspace = true;
         }
+        else if (!strcmp(argv[i], "--watch-sheet")) {
+            if (!copy_path_arg(watch_sheet, sizeof watch_sheet, NEXTV(), "--watch-sheet")) return 2;
+        }
         else if (!strcmp(argv[i], "--atlas-source")) {
             if (!copy_path_arg(atlas_source, sizeof atlas_source, NEXTV(), "--atlas-source")) return 2;
         }
@@ -745,6 +790,7 @@ int main(int argc, char **argv) {
                    "  --studio                         open the editing workspace\n"
                    "  --project FILE.wfcp             project save path (writes on headless runs)\n"
                    "  --atlas [FILE.atlas]             open the shared Atlas terminal editor\n"
+                   "  --watch-sheet FILE.png           render a seekable animation sheet for the player\n"
                    "  --atlas-source FILE.json         export a terminal world reference for Atlas\n"
                    "  --replay FILE.html               export a self-contained, scrub-able replay\n"
                    "  --world-file FILE                W/L interactive world snapshot path\n"
@@ -887,7 +933,7 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    bool tty = isatty(STDOUT_FILENO) && !atlas_source[0];
+    bool tty = isatty(STDOUT_FILENO) && !atlas_source[0] && !watch_sheet[0];
     if (!tty) clock_freeze_for_export();
     g_is_tty = tty;
     if (!g_seed_set) g_seed = (uint64_t)time(NULL) * 2654435761u + (uint64_t)getpid();
@@ -925,7 +971,7 @@ int main(int argc, char **argv) {
     signal(SIGILL, on_fatal);
 
     if (g_open_requested && tty && g_workspace) g_paused = true;
-    bool record_replay = g_replay_path[0] || g_workspace;
+    bool record_replay = g_replay_path[0] || g_workspace || watch_sheet[0];
 
     /* headless solve */
     if (!tty) {
@@ -1032,6 +1078,10 @@ int main(int argc, char **argv) {
         }
         if (g_report_path[0] && !save_report(g_report_path)) {
             fprintf(stderr, "failed to write report %s: %s\n", g_report_path, strerror(errno));
+            return 1;
+        }
+        if (watch_sheet[0] && !export_watch_sheet(watch_sheet)) {
+            fprintf(stderr, "failed to write animation sheet %s\n", watch_sheet);
             return 1;
         }
         if (atlas_source[0] && !export_atlas_source(atlas_source)) {

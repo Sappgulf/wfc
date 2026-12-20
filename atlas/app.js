@@ -13,6 +13,8 @@
   const layers = new Set(["terrain", "towns", "roads", "routes", "masks", "source"]);
   let tool = "waypoint", selectedTile = 0, pointer = null, hover = null;
   let preview = null, diagnosis = null, repairs = null, pendingRepair = null;
+  let simple = true, drawing = false, guidePan = false, offerExample = !embedded;
+  let quickPreview = null;
   let benchmark = [], difference = null, branchParent = null;
   let ruleResult = null, ruleStep = 0, renderPending = false;
   let sim = A.simulation(project.routes), simulator = null, sequence = null, recording = false;
@@ -206,12 +208,13 @@
         g.strokeStyle = "#18212a"; g.stroke();
       }
     }
-    if (preview?.ok) line(g, map, preview.path, "#a2f6d9", Math.max(2, s * .13), [6, 4]);
-    for (const p of diagnosis?.blockers || []) {
+    const activePreview = simple ? quickPreview : preview;
+    if (activePreview?.ok) line(g, map, activePreview.path, "#a2f6d9", Math.max(2, s * .13), [6, 4]);
+    for (const p of (simple ? quickPreview : diagnosis)?.blockers || []) {
       const [x, y] = map.point(p.x, p.y);
       g.fillStyle = "#f376626f"; shape(g, x, y, s * .86, map.hex); g.fill();
     }
-    for (const p of pendingRepair || []) {
+    for (const p of (simple ? [] : pendingRepair) || []) {
       const [x, y] = map.point(p.x, p.y);
       g.strokeStyle = "#fff2b5"; g.lineWidth = 2; shape(g, x, y, s * .9, map.hex); g.stroke();
     }
@@ -300,6 +303,111 @@
     });
   }
 
+  function refreshGuide() {
+    const count = project.waypoints.length;
+    const ready = drawing && quickPreview?.ok;
+    let heading, message;
+    if (guidePan) {
+      heading = "Move around the map";
+      message = "Drag the map to look around. Choose Done panning when you’re ready.";
+    } else if (!drawing && project.routes.length) {
+      heading = simulator ? "Your map is running" : "Your route is ready";
+      message = simulator ? "Pause to take a closer look, or draw another route." :
+        "Run the simulation to watch movement along your routes.";
+    } else if (!count) {
+      heading = "Place your first station";
+      message = "Click a spot on the map. Then pick where the train should go.";
+    } else if (count === 1) {
+      heading = "Place the second station";
+      message = "Click another spot to preview the route between the two stations.";
+    } else if (ready) {
+      heading = "Add your route";
+      message = (quickPreview.level === "bridge" ? "This route uses a bridge. " : "") +
+        "Add it to your map, or click a different destination to try another route.";
+    } else {
+      heading = "Try a different destination";
+      message = "No route fits here. Click another spot, or undo the last station.";
+    }
+    $("guide-title").textContent = heading;
+    $("guide-instruction").textContent = message;
+    $("guide-primary").hidden = guidePan || (!ready && (drawing || !project.routes.length));
+    $("guide-primary").textContent = ready ? "Add this route" : simulator ? "Pause" :
+      project.routes.some(route => route.kind === "rail") ? "Run trains" : "Run simulation";
+    $("guide-secondary").hidden = guidePan || (!count && !project.routes.length);
+    $("guide-secondary").textContent = drawing ?
+      count ? "Undo last station" : "Back to trains" : "Draw another route";
+    $("guide-example").hidden = guidePan || !offerExample || count > 0 || project.routes.length > 0;
+    $("guide-pan").textContent = guidePan ? "Done panning" : "Pan map";
+    $("guide-pan").setAttribute("aria-pressed", String(guidePan));
+    canvas.dataset.pan = String(simple ? guidePan || !drawing : tool === "pan");
+  }
+
+  function previewGuide() {
+    quickPreview = drawing && project.waypoints.length >= 2 ?
+      A.previewTrainRoute(project, A.copy(project.waypoints)) : null;
+    refreshGuide();
+    redraw();
+  }
+
+  function placeStation(point) {
+    if (!drawing || guidePan || project.waypoints.some(p => A.same(p, point))) return;
+    if (project.waypoints.length < 2) project.waypoints.push(point);
+    else project.waypoints[project.waypoints.length - 1] = point;
+    clearPreview();
+    previewGuide();
+  }
+
+  click("workspace", () => {
+    simple = !simple;
+    guidePan = false;
+    offerExample = false;
+    document.body.dataset.workspace = simple ? "simple" : "all";
+    $("workspace").setAttribute("aria-pressed", String(!simple));
+    $("workspace").textContent = simple ? "All tools" : "Simple view";
+    if (simple) {
+      drawing = project.waypoints.length > 0 || project.routes.length === 0;
+      previewGuide();
+    } else {
+      refreshRoutes();
+      redraw();
+    }
+  });
+
+  click("guide-pan", () => { guidePan = !guidePan; refreshGuide(); });
+  click("guide-primary", () => {
+    if (drawing) keepRoute(quickPreview);
+    else {
+      for (const route of project.routes) {
+        const layer = route.kind === "road" ? "roads" : "routes";
+        layers.add(layer);
+        $("layers").querySelector('[value="' + layer + '"]').checked = true;
+      }
+      toggleSimulation();
+    }
+  });
+  click("guide-secondary", () => {
+    if (drawing) {
+      if (project.waypoints.length) project.waypoints.pop();
+      else drawing = false;
+    } else { drawing = true; stopSimulation(); }
+    quickPreview = null;
+    clearPreview();
+    status("");
+    previewGuide();
+    canvas.focus();
+  });
+  click("guide-example", () => {
+    if (!offerExample || project.routes.length || project.waypoints.length) return;
+    const example = A.newProject();
+    const route = A.previewTrainRoute(example, [{ x: 5, y: 12 }, { x: 19, y: 12 }]);
+    if (!route.ok) throw new Error("The example route could not be created.");
+    const { kind, level, path, points, cost } = route;
+    example.routes.push({ id: "example", kind, level, path, points, cost });
+    Object.assign(view, { x: 12, y: 12, zoom: 1 });
+    replaceProject(example);
+    toggleSimulation();
+  });
+
   function refreshRoutes() {
     const points = $("waypoints"), routes = $("routes");
     points.replaceChildren(...project.waypoints.map((p, i) => {
@@ -325,6 +433,7 @@
     setEnabled("commit-route", preview?.ok);
     setEnabled("play", project.routes.length > 0);
     setEnabled("step", project.routes.length > 0);
+    refreshGuide();
   }
 
   function clearPreview() {
@@ -373,18 +482,24 @@
     status("Preview removes " + pendingRepair.length + " highlighted masks when kept.");
     refreshRoutes(); redraw();
   });
-  click("commit-route", () => {
-    if (!preview?.ok) return;
+  function keepRoute(candidate, changes = []) {
+    if (!candidate?.ok) return;
     if (project.routes.length >= 128) throw new Error("This project already contains 128 routes.");
-    const { kind, level, path, points, cost } = preview;
-    for (const { x, y } of pendingRepair || []) {
+    const { kind, level, path, points, cost } = candidate;
+    for (const { x, y } of changes) {
       const mask = project.masks[A.key(x, y)]; delete mask.block; delete mask.open;
     }
     const id = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + project.routes.length;
     project.routes.push({ id, kind, level, path, points, cost });
-    clearPreview(); project.waypoints = [];
-    resetSimulation(); refreshRoutes(); lab?.refresh(); redraw(); status("Route kept.");
-  });
+    clearPreview();
+    project.waypoints = [];
+    quickPreview = null;
+    drawing = false;
+    offerExample = false;
+    resetSimulation(); refreshRoutes(); lab?.refresh(); redraw();
+    status(simple ? "Route added." : "Route kept.");
+  }
+  click("commit-route", () => keepRoute(preview, pendingRepair || []));
   click("clear-points", () => { project.waypoints = []; clearPreview(); refreshRoutes(); redraw(); });
   on("route-level", "change", () => { if (project.waypoints.length > 1) plan(); });
   on("route-kind", "change", () => { if (project.waypoints.length > 1) plan(); });
@@ -413,9 +528,10 @@
   on("canvas", "pointerdown", e => {
     if (recording || sequence || (e.button !== 0 && e.button !== 1)) return;
     canvas.setPointerCapture(e.pointerId);
+    const mode = simple ? (guidePan || !drawing ? "pan" : "station") : tool;
     pointer = { point: mapPosition(e), x: e.clientX, y: e.clientY,
-      mode: e.button === 1 || e.shiftKey ? "pan" : tool };
-    if (pointer.mode !== "pan" && tool !== "waypoint") {
+      mode: e.button === 1 || e.shiftKey ? "pan" : mode };
+    if (!simple && pointer.mode !== "pan" && tool !== "waypoint") {
       pointer.beforeMasks = A.copy(project.masks);
       mark(pointer.point);
     }
@@ -430,7 +546,7 @@
       view.x = clamp(view.x - dx, -9990, 9990);
       view.y = clamp(view.y - dy, -9990, 9990);
       pointer.x = e.clientX; pointer.y = e.clientY;
-    } else if (pointer && pointer.mode !== "waypoint" && !A.same(pointer.point, hover)) {
+    } else if (!simple && pointer && pointer.mode !== "waypoint" && !A.same(pointer.point, hover)) {
       pointer.point = hover; mark(hover);
     }
     const cell = A.cellAt(project, hover.x, hover.y);
@@ -445,6 +561,7 @@
   on("canvas", "pointerup", e => {
     const ended = pointer;
     pointer = null;
+    if (ended?.mode === "station") placeStation(mapPosition(e));
     if (ended?.mode === "waypoint") mark(mapPosition(e));
     if (ended?.beforeMasks && project.routes.length && !regenerate(project.seed)) {
       project.masks = ended.beforeMasks;
@@ -469,6 +586,9 @@
       view.x = clamp(view.x + dx * speed, -9990, 9990);
       view.y = clamp(view.y + dy * speed, -9990, 9990);
       redraw();
+    } else if (e.key === "Enter" && simple) {
+      e.preventDefault();
+      placeStation({ x: Math.round(view.x), y: Math.round(view.y) });
     } else if (e.key === "Enter" && tool !== "pan") {
       const saved = tool !== "waypoint" && project.routes.length ? A.copy(project.masks) : null;
       mark({ x: Math.round(view.x), y: Math.round(view.y) });
@@ -558,16 +678,20 @@
 
   function stopSimulation() {
     clearInterval(simulator); simulator = null; $("play").textContent = "Play";
+    refreshGuide();
   }
   function resetSimulation() { stopSimulation(); sim = A.simulation(project.routes); syncSimulation(); }
   function advanceSimulation() { A.simulate(sim, project.routes); syncSimulation(); redraw(); }
-  click("play", () => {
+  function toggleSimulation() {
     if (simulator) stopSimulation();
-    else {
+    else if (project.routes.length) {
+      if (sim.tick === 0) advanceSimulation();
       simulator = setInterval(advanceSimulation, 260);
       $("play").textContent = "Pause";
+      refreshGuide();
     }
-  });
+  }
+  click("play", toggleSimulation);
   click("step", () => { stopSimulation(); advanceSimulation(); });
   on("sim-seek", "input", () => {
     stopSimulation();
@@ -921,15 +1045,21 @@
   function replaceProject(value) {
     const next = A.validateProject(value);
     const rules = next.pack ? A.validatePack(next.pack) : A.defaultPack(next.grid);
+    if (next !== project) offerExample = false;
     project = next; pack = rules;
+    drawing = project.waypoints.length > 0 || project.routes.length === 0;
+    guidePan = false;
+    quickPreview = null;
     selectedTile = 0; ruleResult = null; ruleStep = 0; difference = null;
     $("seed").value = project.seed; $("grid").value = project.grid;
     $("density").value = project.density; $("diff").textContent = ""; $("comparison").hidden = true;
     stopSequence(); clearPreview(); resetSimulation();
     labOverlay = null;
-    refreshRoutes(); refreshBranches(); refreshShots(); syncPack(); showEvent(); lab?.refresh(true); redraw();
+    refreshRoutes(); refreshBranches(); refreshShots(); syncPack(); showEvent(); lab?.refresh(true);
+    if (simple) previewGuide(); else redraw();
   }
 
+  click("open-project", () => $("open").click());
   click("save", () => { jsonFile(project, "world.atlas"); status("Project ready to save."); });
   on("open", "change", async e => {
     const file = e.target.files[0];
@@ -938,6 +1068,8 @@
     const value = JSON.parse(await file.text());
     if (value?.format === "wfc-atlas-source") {
       project.source = A.validateSource(value);
+      offerExample = false;
+      refreshGuide();
       layers.add("source");
       $("layers").querySelector('[value="source"]').checked = true;
       Object.assign(view, { x: value.width / 2, y: value.height / 2, zoom: 1 });
@@ -954,6 +1086,10 @@
 
   click("share-html", () => {
     const root = document.documentElement.cloneNode(true);
+    root.querySelector("body").dataset.workspace = "simple";
+    const workspace = root.querySelector("#workspace");
+    workspace.textContent = "All tools";
+    workspace.setAttribute("aria-pressed", "false");
     const data = root.querySelector("#atlas-data");
     data.textContent = JSON.stringify({ project, view, layers: [...layers], tick: sim.tick,
       ruleStep: ruleResult ? ruleStep : null })

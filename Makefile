@@ -9,7 +9,7 @@ MACOS_ARCH := $(shell uname -m)
 # wfc's main program still includes the world/render/UI parts in order. The
 # filesystem, command, and solver seams are real separately compiled modules;
 # listing both parts and modules keeps incremental rebuilds honest.
-PARTS = wfc_studio.h wfc_world.h wfc_render.h wfc_export.h wfc_audio.h wfc_thermo.h wfc_ui.h
+PARTS = wfc_player.h wfc_studio.h wfc_world.h wfc_render.h wfc_export.h wfc_audio.h wfc_thermo.h wfc_ui.h
 MODULES = wfc_artifact.c wfc_commands.c wfc_core.c wfc_mode.c wfc_platform.c \
 	wfc_quality.c wfc_session.c wfc_solver.c
 HEADERS = wfc_artifact.h wfc_commands.h wfc_core.h wfc_mode.h wfc_platform.h \
@@ -249,11 +249,11 @@ ATLAS_BUILD = .atlas-build
 ATLAS_WEB = $(ATLAS_BUILD)/atlas.html
 ATLAS_NATIVE = $(ATLAS_BUILD)/wfc-atlas
 
-ATLAS_SOURCES = atlas/index.html atlas/style.css atlas/build.py atlas/engine.js atlas/network.js \
-	atlas/volume.js atlas/lab.js atlas/lab-ui.js atlas/app.js
+ATLAS_SOURCES = atlas/index.html atlas/style.css atlas/build.py atlas/player_assets.py atlas/engine.js atlas/network.js \
+	atlas/volume.js atlas/lab.js atlas/lab-ui.js atlas/app.js atlas/player.js
 
-$(ATLAS_WEB): $(ATLAS_SOURCES)
-	python3 atlas/build.py $@
+$(ATLAS_WEB): $(ATLAS_SOURCES) wfc
+	python3 atlas/build.py $@ --binary ./wfc
 
 $(ATLAS_NATIVE): atlas/Atlas.swift
 	mkdir -p $(ATLAS_BUILD)
@@ -262,11 +262,13 @@ $(ATLAS_NATIVE): atlas/Atlas.swift
 atlas: $(ATLAS_WEB)
 
 atlas-app: $(ATLAS_WEB) $(ATLAS_NATIVE)
-	$(ATLAS_NATIVE) $(ATLAS_WEB)
+	$(ATLAS_NATIVE) $(ATLAS_WEB) ./wfc
 
 atlas-check: $(ATLAS_WEB)
 	node --check atlas/app.js
 	node --check atlas/lab-ui.js
+	node --check atlas/player.js
 	node --test atlas/*.test.js
+	python3 -m unittest tests.test_player_visuals
 
 .PHONY: atlas atlas-app atlas-check

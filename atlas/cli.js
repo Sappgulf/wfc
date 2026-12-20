@@ -92,7 +92,7 @@ function desktop(world) {
   const marker = '<script id="atlas-data" type="application/json">null</script>';
   if (!source.includes(marker)) throw new Error("Rebuild Atlas before opening the desktop project.");
   atomic(target, source.replace(marker, () => marker.replace("null", () => embedded)));
-  const child = spawn(executable, [target], { stdio: "ignore" });
+  const child = spawn(executable, [target, path.join(ROOT, "wfc")], { stdio: "ignore" });
   child.once("error", error => { console.error(error.message); fs.rmSync(directory, { recursive: true, force: true }); });
   child.once("exit", () => fs.rmSync(directory, { recursive: true, force: true }));
   child.unref();
@@ -243,8 +243,11 @@ async function main(args) {
     for (const command of commands) { if (!live) break; dispatch(command); }
   }
   if (commands.length && !process.stdin.isTTY || !live) return;
-  if (process.stdin.isTTY) console.log("WFC Atlas · " + (savePath || "new project") + "\n" +
-    worldMap(world, 0, 0, 18) + "\nType help for project and simulation commands.");
+  if (process.stdin.isTTY) {
+    console.log("WFC Atlas · " + (savePath || "new project"));
+    if (!commands.includes("desktop")) console.log("Type desktop to open the map editor.");
+    console.log("Type map for a terminal preview, help for commands, or quit to exit.");
+  }
   const input = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
   try {
     if (process.stdin.isTTY) {

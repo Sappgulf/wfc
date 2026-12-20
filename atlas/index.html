@@ -8,18 +8,62 @@
 /* ATLAS_CSS */
 </style>
 </head>
-<body>
+<body data-workspace="simple" data-view="watch">
 <header class="bar">
-  <a class="logo" href="#map"><span aria-hidden="true">▦</span> WFC Atlas</a>
-  <div class="bar-actions">
-    <label class="seed">Seed <input id="seed" type="number" step="1" value="4242"></label>
-    <button id="generate">Regenerate</button>
+  <div class="app-nav">
+    <a class="logo" href="#watch"><span aria-hidden="true">▦</span> WFC</a>
+    <nav aria-label="Workspace">
+      <button id="open-watch" aria-pressed="true">Watch</button>
+      <button id="open-editor" aria-pressed="false">Edit</button>
+    </nav>
+  </div>
+  <div class="bar-actions editor-only">
+    <label class="seed tools-only">Seed <input id="seed" type="number" step="1" value="4242"></label>
+    <button id="generate" class="tools-only">Regenerate</button>
     <button id="save">Save project</button>
-    <label class="file">Open<input id="open" type="file" accept=".atlas,.json"></label>
+    <button id="open-project">Open project</button>
+    <input id="open" type="file" accept=".atlas,.json" hidden>
+    <button id="workspace" aria-pressed="false" aria-controls="editor-tools inspector">All tools</button>
   </div>
 </header>
-<main>
-<aside aria-label="Map editing">
+<section id="watch" class="player-shell" aria-label="World player">
+  <div class="player-main">
+    <header class="scene-head">
+      <div>
+        <h1 id="scene-name" aria-live="polite">Aurora</h1>
+        <p id="scene-description"></p>
+      </div>
+      <output id="scene-seed"></output>
+    </header>
+    <div class="scene-viewport">
+      <canvas id="scene-canvas" width="256" height="144" aria-label="Animated procedural world"></canvas>
+      <output id="scene-message" role="status"></output>
+    </div>
+    <div class="scene-controls" aria-label="Playback controls">
+      <div class="scene-transport">
+        <button id="scene-prev" aria-label="Previous world">‹</button>
+        <button id="scene-play" class="primary">Pause</button>
+        <button id="scene-next" aria-label="Next world">›</button>
+      </div>
+      <label class="scene-position">Frame <input id="scene-seek" type="range" min="0" max="31" value="0"></label>
+      <div class="scene-options">
+        <button id="scene-replay">Regrow</button>
+        <button id="scene-look">Switch seed</button>
+        <button id="scene-shuffle">Shuffle</button>
+        <button id="scene-auto" aria-pressed="false">Auto-next</button>
+      </div>
+    </div>
+  </div>
+  <aside class="scene-library" aria-labelledby="scene-library-title">
+    <div class="library-title"><h2 id="scene-library-title">Worlds</h2><output id="scene-count"></output></div>
+    <label for="scene-search">Find a world</label>
+    <input id="scene-search" type="search" placeholder="Try ocean, rail, or stars" autocomplete="off">
+    <div id="scene-list"></div>
+    <p id="scene-no-results" hidden>No worlds match. Try a name or description.</p>
+  </aside>
+</section>
+<main id="atlas-editor" class="editor-only">
+<aside id="editor-tools" class="tools-only" aria-label="Map editing">
   <section>
     <h2>Map tools</h2>
     <div id="tools" class="toolset" role="group" aria-label="Brush">
@@ -53,21 +97,33 @@
 </aside>
 <section class="map" id="map" aria-label="World canvas">
   <div class="map-head">
-    <div><h1>World canvas</h1><output id="location">Chunk 0, 0</output></div>
+    <div><h1>World map</h1><output id="location" class="tools-only">Chunk 0, 0</output></div>
     <div class="map-actions">
+      <button id="guide-pan" class="simple-only" aria-pressed="false">Pan map</button>
       <button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-in" aria-label="Zoom in">+</button><button id="home">Center</button>
     </div>
   </div>
   <div class="canvas-wrap">
     <canvas id="canvas" width="1000" height="720" tabindex="0" aria-label="Interactive map. Arrow keys pan. Enter places a waypoint at the center."></canvas>
-    <canvas id="minimap" width="122" height="122" aria-label="Chunk overview"></canvas>
+    <canvas id="minimap" class="tools-only" width="122" height="122" aria-label="Chunk overview"></canvas>
   </div>
   <div class="map-foot">
-    <output id="status" role="status">Place two waypoints to plan a route.</output>
-    <output id="cell">—</output>
+    <output id="status" role="status"></output>
+    <output id="cell" class="tools-only">—</output>
   </div>
 </section>
-<aside class="inspector" aria-label="Project inspector">
+<aside id="guide" class="simple-only" aria-labelledby="guide-title">
+  <div class="guide-step" aria-live="polite">
+    <h2 id="guide-title">Place your first station</h2>
+    <p id="guide-instruction">Click a spot on the map. Then pick where the train should go.</p>
+  </div>
+  <div class="guide-actions">
+    <button id="guide-primary" class="primary" hidden>Add this route</button>
+    <button id="guide-secondary" hidden>Undo last station</button>
+    <button id="guide-example">Try an example</button>
+  </div>
+</aside>
+<aside id="inspector" class="inspector tools-only" aria-label="Project inspector">
   <nav id="tabs" aria-label="Inspector tabs">
     <button data-tab="route" aria-pressed="true">Routes</button>
     <button data-tab="tiles">Rules</button>
@@ -240,6 +296,7 @@
 </aside>
 </main>
 <script id="atlas-data" type="application/json">null</script>
+<script id="world-catalog" type="application/json"><!-- PLAYER_CATALOG --></script>
 <script id="atlas-engine">
 /* ATLAS_ENGINE */
 </script>
@@ -249,6 +306,9 @@
 <script id="atlas-lab-ui">/* ATLAS_LAB_UI */</script>
 <script id="atlas-app">
 /* ATLAS_APP */
+</script>
+<script id="world-player">
+/* ATLAS_PLAYER */
 </script>
 </body>
 </html>
