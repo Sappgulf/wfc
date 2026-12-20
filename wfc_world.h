@@ -819,8 +819,8 @@ extern void click_bufs_invalidate(void);
 static void hist_clear(void);
 static int hist_stride_ = 1, hist_cnt_ = 0;
 static void free_world_buffers(void) {
-    uint64_t *doms[MAXW] = {dom_, domB_, domC_, domD_};
-    int *stks[MAXW] = {stk_, stkB_, stkC_, stkD_};
+    uint64_t *doms[MAXW] = {slots_dom[0] ? slots_dom[0] : dom_, domB_, domC_, domD_};
+    int *stks[MAXW] = {slots_stk[0] ? slots_stk[0] : stk_, stkB_, stkC_, stkD_};
     for (int i = 0; i < MAXW; i++) {
         bool seen_dom = false, seen_stk = false;
         for (int j = 0; j < i; j++) {
@@ -855,17 +855,21 @@ static void grid_alloc(int w, int h) {
     macro_role_ = calloc((size_t)w * h, 1);
     studio_pin_ = calloc((size_t)w * h, 1);
     studio_tile_ = malloc((size_t)w * h);
-    free(domB_); free(stkB_); free(domC_); free(stkC_); free(domD_); free(stkD_);
-    domB_ = malloc(sizeof(uint64_t) * (size_t)w * h);
-    stkB_ = malloc(sizeof(int) * (size_t)w * h * MAXT);
-    domC_ = malloc(sizeof(uint64_t) * (size_t)w * h);
-    stkC_ = malloc(sizeof(int) * (size_t)w * h * MAXT);
-    domD_ = malloc(sizeof(uint64_t) * (size_t)w * h);
-    stkD_ = malloc(sizeof(int) * (size_t)w * h * MAXT);
+    if (g_twin || g_quad) {
+        domB_ = malloc(sizeof(uint64_t) * (size_t)w * h);
+        stkB_ = malloc(sizeof(int) * (size_t)w * h * MAXT);
+    }
+    if (g_quad) {
+        domC_ = malloc(sizeof(uint64_t) * (size_t)w * h);
+        stkC_ = malloc(sizeof(int) * (size_t)w * h * MAXT);
+        domD_ = malloc(sizeof(uint64_t) * (size_t)w * h);
+        stkD_ = malloc(sizeof(int) * (size_t)w * h * MAXT);
+    }
     if (!dom_ || !stk_ || !river_ || !river_rank_ || !comp_ || !comp_col_ ||
         !macro_role_ ||
         !studio_pin_ || !studio_tile_ ||
-        !domB_ || !stkB_ || !domC_ || !stkC_ || !domD_ || !stkD_) {
+        ((g_twin || g_quad) && (!domB_ || !stkB_)) ||
+        (g_quad && (!domC_ || !stkC_ || !domD_ || !stkD_))) {
         perror("malloc");
         free_world_buffers();
         free(river_); free(river_rank_); free(comp_); free(comp_col_);

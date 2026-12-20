@@ -27,30 +27,28 @@ static void hist_clear(void) {
     g_replay_len = 0; g_replay_pos = -1;
 }
 static void hist_push(void) {
-    if (hist_pos_ >= 0) { /* scrubbing: discard the future and fork from there */
-        hist_len_ = hist_pos_ + 1;
-        hist_pos_ = -1;
-    }
-    if (hist_len_ == HIST_N) {
+    if (hist_pos_ >= 0 || W_ <= 0 || H_ <= 0) return;
+    size_t bytes = sizeof *dom_ * (size_t)W_ * H_;
+    size_t limit = (32u * 1024u * 1024u) / bytes;
+    if (!limit) return;
+    if (limit > HIST_N) limit = HIST_N;
+    if ((size_t)hist_len_ >= limit) {
         uint64_t *drop = hist_bufs_[0];
-        memmove(&hist_bufs_[0], &hist_bufs_[1], (size_t)(HIST_N - 1) * sizeof(uint64_t *));
-        hist_bufs_[HIST_N - 1] = drop;
-        memcpy(drop, dom_, sizeof(uint64_t) * (size_t)W_ * H_);
-        g_replay_len = HIST_N;
+        memmove(&hist_bufs_[0], &hist_bufs_[1],
+                (size_t)(hist_len_ - 1) * sizeof *hist_bufs_);
+        hist_bufs_[hist_len_ - 1] = drop;
+        memcpy(drop, dom_, bytes);
     } else {
         if (!hist_bufs_[hist_len_]) {
-            hist_bufs_[hist_len_] = malloc(sizeof(uint64_t) * (size_t)W_ * H_);
-            if (!hist_bufs_[hist_len_]) {
-                set_note("history unavailable");
-                return;
-            }
+            hist_bufs_[hist_len_] = malloc(bytes);
+            if (!hist_bufs_[hist_len_]) { set_note("history unavailable"); return; }
         }
-        memcpy(hist_bufs_[hist_len_], dom_, sizeof(uint64_t) * (size_t)W_ * H_);
-        hist_len_++;
-        g_replay_len = hist_len_;
+        memcpy(hist_bufs_[hist_len_++], dom_, bytes);
     }
+    g_replay_len = hist_len_;
     g_replay_pos = -1;
 }
+
 static void hist_return_live(void) {
     if (!hist_live_) return;
     memcpy(dom_, hist_live_, sizeof *dom_ * (size_t)W_ * H_);
@@ -88,6 +86,65 @@ static bool hist_fwd(void) {
     if (hist_pos_ == hist_len_ - 1) hist_return_live();
     else { hist_pos_++; hist_show(); }
     return true;
+}
+
+/* Gallery previews allocate scratch worlds. Their grid allocations must not
+ * invalidate the live world's edit history, replay or regional selection. */
+static struct {
+    uint64_t *frames[HIST_N], *live, *undo[UNDO_N], *click;
+    uint8_t *pins[UNDO_N], *tiles[UNDO_N];
+    int frame_count, frame_pos, live_decided, stride, ticks;
+    int undo_count, undo_pos, redo_count;
+    int x, y, end_x, end_y;
+} preview_history_;
+
+static void preview_history_detach(void) {
+    memcpy(preview_history_.frames, hist_bufs_, sizeof hist_bufs_);
+    memcpy(preview_history_.undo, undo_, sizeof undo_);
+    memcpy(preview_history_.pins, undo_pin_, sizeof undo_pin_);
+    memcpy(preview_history_.tiles, undo_tile_, sizeof undo_tile_);
+    preview_history_.live = hist_live_;
+    preview_history_.click = snap_;
+    preview_history_.frame_count = hist_len_;
+    preview_history_.frame_pos = hist_pos_;
+    preview_history_.live_decided = hist_live_decided_;
+    preview_history_.stride = hist_stride_;
+    preview_history_.ticks = hist_cnt_;
+    preview_history_.undo_count = undo_len_;
+    preview_history_.undo_pos = undo_pos_;
+    preview_history_.redo_count = redo_len_;
+    preview_history_.x = g_selection_x;
+    preview_history_.y = g_selection_y;
+    preview_history_.end_x = g_selection_end_x;
+    preview_history_.end_y = g_selection_end_y;
+    memset(hist_bufs_, 0, sizeof hist_bufs_);
+    memset(undo_, 0, sizeof undo_);
+    memset(undo_pin_, 0, sizeof undo_pin_);
+    memset(undo_tile_, 0, sizeof undo_tile_);
+    hist_live_ = snap_ = NULL;
+}
+
+static void preview_history_restore(void) {
+    click_bufs_invalidate();
+    memcpy(hist_bufs_, preview_history_.frames, sizeof hist_bufs_);
+    memcpy(undo_, preview_history_.undo, sizeof undo_);
+    memcpy(undo_pin_, preview_history_.pins, sizeof undo_pin_);
+    memcpy(undo_tile_, preview_history_.tiles, sizeof undo_tile_);
+    hist_live_ = preview_history_.live;
+    snap_ = preview_history_.click;
+    g_replay_len = hist_len_ = preview_history_.frame_count;
+    g_replay_pos = hist_pos_ = preview_history_.frame_pos;
+    hist_live_decided_ = preview_history_.live_decided;
+    hist_stride_ = preview_history_.stride;
+    hist_cnt_ = preview_history_.ticks;
+    undo_len_ = preview_history_.undo_count;
+    undo_pos_ = preview_history_.undo_pos;
+    redo_len_ = preview_history_.redo_count;
+    g_selection_x = preview_history_.x;
+    g_selection_y = preview_history_.y;
+    g_selection_end_x = preview_history_.end_x;
+    g_selection_end_y = preview_history_.end_y;
+    memset(&preview_history_, 0, sizeof preview_history_);
 }
 
 /* ---------------- the crawler ----------------
@@ -369,6 +426,8 @@ static bool world_snapshot_semantically_valid(const WorldSnapshot *snapshot) {
     uint64_t saved_seed = g_seed;
     bool saved_seed_set = g_seed_set;
     double saved_bias = g_bias;
+    bool saved_brush = g_brush_enabled, saved_hero = g_hero_on;
+    int saved_tile = g_brush_tile;
     g_seed = snapshot->seed;
     g_seed_set = true;
     g_bias = snapshot->bias_milli / 1000.0;
@@ -412,6 +471,9 @@ static bool world_snapshot_semantically_valid(const WorldSnapshot *snapshot) {
     W_ = saved_w;
     H_ = saved_h;
     setup_mode(saved_mode);
+    g_brush_enabled = saved_brush;
+    g_brush_tile = saved_tile;
+    g_hero_on = saved_hero;
     return valid;
 }
 

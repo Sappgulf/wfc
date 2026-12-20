@@ -36,6 +36,12 @@ static void project_workflow(void) {
     for (int i = 0; i < 48; i++)
         if (i < IDX(2, 2) || i > IDX(5, 2)) assert(dom_[i] == empty[i]);
     uint64_t signature = world_state_hash();
+    const int previous_frames = hist_len_;
+    const int previous_undo = undo_len_;
+    sheet_scan();
+    assert(world_state_hash() == signature && studio_pin_count_ == 5);
+    assert(hist_len_ == previous_frames && undo_len_ == previous_undo);
+    assert(g_selection_x == 2 && g_selection_end_x == 5);
     assert(undo_pop() && studio_pin_count_ == 1);
     assert(memcmp(dom_, empty, sizeof empty) == 0);
     assert(studio_redo() && world_state_hash() == signature && studio_pin_count_ == 5);

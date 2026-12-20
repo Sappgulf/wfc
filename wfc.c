@@ -357,24 +357,29 @@ static bool compare_seed_quality(uint64_t seed, QualityMetrics *out) {
     if (!out || !dom_ || W_ <= 0 || H_ <= 0 || g_nworlds != 1) return false;
     size_t cells = (size_t)W_ * H_;
     uint64_t *saved_dom = malloc(sizeof *saved_dom * cells);
-    uint8_t *saved_pin = malloc(cells), *saved_tile = malloc(cells);
-    if (!saved_dom || !saved_pin || !saved_tile) {
-        free(saved_dom); free(saved_pin); free(saved_tile);
+    uint8_t *saved_pin = malloc(cells), *saved_tile = malloc(cells), *saved_river = malloc(cells);
+    int *saved_rank = malloc(cells * sizeof *saved_rank);
+    if (!saved_dom || !saved_pin || !saved_tile || !saved_river || !saved_rank) {
+        free(saved_dom); free(saved_pin); free(saved_tile); free(saved_river); free(saved_rank);
         return false;
     }
     int saved_mode = g_mode_idx, saved_w = W_, saved_h = H_;
-    uint64_t saved_seed = g_seed;
+    uint64_t saved_seed = g_seed, saved_rng = rs_;
     bool saved_seed_set = g_seed_set;
     double saved_bias = g_bias;
-    int saved_decided = g_decided;
+    int saved_decided = g_decided, saved_river_count = n_river_, saved_river_show = g_river_show;
     memcpy(saved_dom, dom_, sizeof *saved_dom * cells);
     memcpy(saved_pin, studio_pin_, cells);
     memcpy(saved_tile, studio_tile_, cells);
+    memcpy(saved_river, river_, cells);
+    memcpy(saved_rank, river_rank_, cells * sizeof *saved_rank);
+    preview_history_detach();
     bool solved = gallery_solve(saved_mode, seed, saved_w, saved_h);
     if (solved) *out = quality_measure(true);
 
     setup_mode(saved_mode);
     g_seed = saved_seed;
+    rs_ = saved_rng;
     g_seed_set = saved_seed_set;
     g_bias = saved_bias;
     W_ = saved_w; H_ = saved_h;
@@ -382,16 +387,52 @@ static bool compare_seed_quality(uint64_t seed, QualityMetrics *out) {
     memcpy(dom_, saved_dom, sizeof *saved_dom * cells);
     memcpy(studio_pin_, saved_pin, cells);
     memcpy(studio_tile_, saved_tile, cells);
+    memcpy(river_, saved_river, cells);
+    memcpy(river_rank_, saved_rank, cells * sizeof *saved_rank);
+    n_river_ = saved_river_count;
+    g_river_show = saved_river_show;
+    g_comp_ready = false;
+    if (mode_is(WFC_MODE_CIRCUIT) || mode_is(WFC_MODE_PIPES)) label_components();
+    macro_build();
+    preview_history_restore();
     g_decided = saved_decided;
     studio_pin_count_ = 0;
     for (size_t i = 0; i < cells; i++) studio_pin_count_ += studio_pin_[i] != 0;
     apply_bias();
     full_repaint_ = true;
-    free(saved_dom); free(saved_pin); free(saved_tile);
+    free(saved_dom); free(saved_pin); free(saved_tile); free(saved_river); free(saved_rank);
     return solved;
 }
 
+static int run_atlas_terminal(int argc, char **argv, bool flag) {
+    char program[1024];
+    const char *slash = strrchr(argv[0], '/');
+    int length = slash ? snprintf(program, sizeof program, "%.*s/atlas/cli.js",
+                                 (int)(slash - argv[0]), argv[0]) :
+                         snprintf(program, sizeof program, "atlas/cli.js");
+    if (length < 0 || (size_t)length >= sizeof program || access(program, R_OK) != 0) {
+        fputs("Atlas Terminal needs atlas/cli.js beside the wfc source build.\n", stderr);
+        return 2;
+    }
+    char node[] = "node";
+    char **args = calloc((size_t)argc + 2, sizeof *args);
+    if (!args) { perror("Atlas arguments"); return 1; }
+    args[0] = node;
+    args[1] = program;
+    for (int i = flag ? 2 : 1, j = 2; i < argc; i++, j++) args[j] = argv[i];
+    execvp(node, args);
+    perror("Cannot start Atlas Terminal with Node.js");
+    free(args);
+    return 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1) {
+        const size_t length = strlen(argv[1]);
+        const bool flag = !strcmp(argv[1], "--atlas");
+        if (flag || (length > 6 && !strcmp(argv[1] + length - 6, ".atlas")))
+            return run_atlas_terminal(argc, argv, flag);
+    }
     {
         const char *a0 = argc > 0 && argv[0] ? argv[0] : "wfc";
         snprintf(g_argv0, sizeof g_argv0, "%s", a0);
@@ -598,7 +639,7 @@ int main(int argc, char **argv) {
             for (int k = 0; k < NMODES; k++) printf("%s\n", MODESPEC[k].name);
             return 0;
         }
-        else if (!strcmp(argv[i], "--twin")) { g_twin = true; g_nworlds = 2; }
+        else if (!strcmp(argv[i], "--twin")) { g_twin = true; g_quad = false; g_nworlds = 2; }
         else if (!strcmp(argv[i], "--quad")) { g_quad = true; g_twin = false; g_nworlds = 4; }
         else if (!strcmp(argv[i], "--bench")) g_bench = true;
         else if (!strcmp(argv[i], "--evolve")) {
@@ -703,6 +744,7 @@ int main(int argc, char **argv) {
                    "  --report FILE.json               quality + thermo + studio report\n"
                    "  --studio                         open the editing workspace\n"
                    "  --project FILE.wfcp             project save path (writes on headless runs)\n"
+                   "  --atlas [FILE.atlas]             open the shared Atlas terminal editor\n"
                    "  --atlas-source FILE.json         export a terminal world reference for Atlas\n"
                    "  --replay FILE.html               export a self-contained, scrub-able replay\n"
                    "  --world-file FILE                W/L interactive world snapshot path\n"
@@ -903,8 +945,8 @@ int main(int argc, char **argv) {
             for (int i = 0; i < g_evolution_n; i++)
                 printf("%s%.3f", i ? "," : "", quality_clamp(g_evolution_scores[i]));
             putchar('\n');
-        } else for (; tries < 10000 && !done; tries++) {
-            if (!g_open_requested || tries > 0) grid_reset();
+        } else for (; tries < (g_open_requested ? 1 : 10000) && !done; tries++) {
+            if (!g_open_requested) grid_reset();
             frames_clear(); long s = 0;
             long cap_every = W_ * H_ > 120 ? W_ * H_ / 120 : 1;
             if (g_thermo) {
@@ -930,7 +972,13 @@ int main(int argc, char **argv) {
             }
             total += s;
         }
-        if (!done) { fprintf(stderr, "no solution after 10000 tries\n"); return 1; }
+        if (!done) {
+            if (g_open_requested)
+                fputs("Saved constraints could not be completed; the snapshot was preserved.\n", stderr);
+            else fputs("no solution after 10000 tries\n", stderr);
+            thermo_kill();
+            return 1;
+        }
         if (getenv("WFC_DEBUG")) {
             fprintf(stderr, "ntiles=%d dom[0]=%llx pc=%d full=%llx\n",
                     ntiles_, (unsigned long long)dom_[0], pc64(dom_[0]),
@@ -1041,12 +1089,12 @@ inf_continue:
             }
             g_inf_ax = W_ / 2;
             g_inf_ay = H_ / 2;
-            if (g_twin) {
-                load_world(1);
-                rs_ = g_seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            for (int slot = 1; slot < g_nworlds; slot++) {
+                load_world(slot);
+                if (slot == 1) rs_ = g_seed * 6364136223846793005ULL + 1442695040888963407ULL;
                 grid_reset();
-                load_world(0);
             }
+            load_world(0);
             if (!(g_zen && g_gif_on)) frames_clear(); /* zen recording keeps rolling */
             cap_every = W_ * H_ > 120 ? W_ * H_ / 120 : 1;
             gfx_every = g_speed > 12 ? g_speed / 12 : 1;

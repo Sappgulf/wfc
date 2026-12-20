@@ -249,7 +249,10 @@ ATLAS_BUILD = .atlas-build
 ATLAS_WEB = $(ATLAS_BUILD)/atlas.html
 ATLAS_NATIVE = $(ATLAS_BUILD)/wfc-atlas
 
-$(ATLAS_WEB): atlas/index.html atlas/engine.js atlas/app.js atlas/style.css atlas/build.py
+ATLAS_SOURCES = atlas/index.html atlas/style.css atlas/build.py atlas/engine.js atlas/network.js \
+	atlas/volume.js atlas/lab.js atlas/lab-ui.js atlas/app.js
+
+$(ATLAS_WEB): $(ATLAS_SOURCES)
 	python3 atlas/build.py $@
 
 $(ATLAS_NATIVE): atlas/Atlas.swift
@@ -263,6 +266,7 @@ atlas-app: $(ATLAS_WEB) $(ATLAS_NATIVE)
 
 atlas-check: $(ATLAS_WEB)
 	node --check atlas/app.js
-	node --test atlas/engine.test.js
+	node --check atlas/lab-ui.js
+	node --test atlas/*.test.js
 
 .PHONY: atlas atlas-app atlas-check

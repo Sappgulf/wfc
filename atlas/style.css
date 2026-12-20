@@ -105,3 +105,18 @@ li button { margin: .12rem; }
 .comparison figure { min-width: 0; margin: 0; }
 .comparison canvas { display: block; width: 100%; background: #101620; }
 .comparison figcaption { color: var(--subtle); margin-top: .22rem; overflow-wrap: anywhere; font-size: .8rem; }
+
+#lab details { border-top: 1px solid var(--outline); padding: .55rem 0; }
+#lab summary { font-weight: 650; cursor: pointer; padding: .2rem 0; }
+#lab details button { margin: .12rem 0; }
+#lab details p, #lab output { color: var(--subtle); font-size: .82rem; line-height: 1.4; }
+#lab output { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .4rem; }
+#lab textarea { width: 100%; resize: vertical; background: #111a25; color: var(--text);
+  border: 1px solid var(--outline); border-radius: 5px; padding: .4rem; font: 11px/1.4 ui-monospace, monospace; }
+#lab-volume-view { width: 100%; background: #101a25; display: block; margin-block: .35rem; }
+#lab-trades { display: grid; gap: .3rem; margin: .3rem 0; }
+
+#lab-trades { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#lab-trades figure { margin: 0; min-width: 0; }
+#lab-trades canvas { display: block; width: 100%; image-rendering: pixelated; }
+#lab-trades figcaption { color: var(--subtle); font-size: .78rem; }

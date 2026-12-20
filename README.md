@@ -57,6 +57,61 @@ against the procedural Atlas terrain. The terminal tool continues to use
   tileset PNG. Interactive HTML embeds the project, simulation position, and
   rule replay so recipients can toggle layers, inspect cells or fork a copy.
 
+## World Lab and shared projects
+
+Use **Lab** in Atlas or open the same editable project in WFC Terminal. The
+terminal editor needs Node.js 18 or newer and the source checkout. It shares
+the generator and project validation with the macOS and offline browser
+editors.
+
+```sh
+make wfc atlas .atlas-build/wfc-atlas
+./wfc --atlas world.atlas             # edit a saved project in the terminal
+./wfc --atlas                         # start a new one
+./wfc world.atlas --command stats     # run a command and exit when piped
+```
+
+At the prompt, try the following and then open the result in either editor.
+
+```text
+waypoint 4 4 9 4 9 9
+solve rail bridge double
+timetable
+save rail-lab.atlas
+desktop
+```
+
+- **Network goals** use two to eight waypoints. They can require connectivity
+  after any one route edge fails. The planner retries within a bounded search
+  and verifies the finished graph. Routes at different elevations stay
+  independent. Regenerating a saved goal preserves its station positions.
+- **Scale and sketches** uses regional terrain to guide local detail. Sketch
+  coastline, street and district preferences, then compare viable seeds by
+  route cost, environmental footprint, terrain change and resilience.
+  Import local GeoJSON points, lines and polygons into a fitted chunk as
+  editable waypoints and terrain constraints.
+- **3D volume** solves a bounded six-face volume for a station, tower, cave
+  or supported bridge. Export the exposed geometry and closed collision boxes
+  as OBJ files in a ZIP.
+- **Timetable** sets departure, interval, direction, priority and passenger
+  capacity for rail services. The dispatcher reserves cells and track edges
+  in time. Scrub ticks and inspect lateness and missed trips.
+- **Disruptions and scenarios** previews flooding, closures and development.
+  Apply a verified repair while keeping unaffected routes in place. Generate
+  a validated dungeon escape, dispatch target or flood recovery exercise.
+- **Pipeline graph** wires terrain, constraints, settlements, solve, simulation,
+  3D volume and export stages. Reuse cached results when inputs match and save
+  the recipe as JSON.
+- **Three-way merge** compares the current project and an incoming branch
+  against a saved common base. Combine independent edits and select a side
+  for each conflict before applying a merge.
+- **Solver benchmark** compares A* with Dijkstra on the same waypoint set.
+  It reports solve rate, elapsed time, visited states, peak tracked states
+  and route-cell differences across trials.
+
+Legacy `.wfcp` worlds still open in the original terminal studio. Use
+`--atlas-source` to import their rendered cells into Atlas as a reference.
+
 ## Studio workspace
 
 Run `./wfc --studio --mode rail` or press `V` in a single classic world to

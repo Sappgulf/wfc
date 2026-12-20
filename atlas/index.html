@@ -27,6 +27,8 @@
       <button data-tool="block">Forbidden</button><button data-tool="reserve">Open space</button>
       <button data-tool="prefer">Prefer route</button><button data-tool="gradient">Gradient</button>
       <button data-tool="pin">Pin tile</button><button data-tool="erase">Erase mask</button>
+      <button data-tool="sketch-coast">Sketch coast</button><button data-tool="sketch-street">Sketch street</button>
+      <button data-tool="sketch-district">Sketch district</button>
     </div>
     <label>Radius <input id="radius" type="range" min="0" max="5" value="1"></label>
     <label>Strength <input id="strength" type="range" min="-1" max="1" step=".05" value=".65"></label>
@@ -70,7 +72,7 @@
     <button data-tab="route" aria-pressed="true">Routes</button>
     <button data-tab="tiles">Rules</button>
     <button data-tab="shots">Shots</button>
-    <button data-tab="share">Project</button>
+    <button data-tab="share">Project</button><button data-tab="lab">Lab</button>
   </nav>
   <section id="route">
     <h2>Route planner</h2>
@@ -149,12 +151,102 @@
     <button id="share-html" class="primary">Export interactive HTML</button>
     <button id="fork">Fork project file</button>
   </section>
+  <section id="lab" hidden>
+    <h2>World lab</h2>
+    <details open>
+      <summary>Network goals</summary>
+      <p>Place two to eight stations with the waypoint tool. The route type and elevation come from Routes.</p>
+      <label class="check"><input id="lab-redundant" type="checkbox" checked> Require two independent connections</label>
+      <button id="lab-solve" class="primary">Solve network</button>
+      <button id="lab-verify">Verify saved goal</button>
+      <button id="lab-forget">Forget goal</button>
+      <output id="lab-goal"></output>
+    </details>
+    <details>
+      <summary>Scale and sketches</summary>
+      <label class="check"><input id="lab-hierarchy" type="checkbox"> Use regional terrain to guide local detail</label>
+      <div class="toolset"><button id="lab-continental">Continent</button><button id="lab-regional">Region</button><button id="lab-local">District</button></div>
+      <button id="lab-candidates">Compare sketch interpretations</button>
+      <div id="lab-trades"></div>
+      <label class="file">Import GeoJSON<input id="lab-geography" type="file" accept=".geojson,.json"></label>
+      <output id="lab-geo"></output>
+    </details>
+    <details>
+      <summary>3D volume</summary>
+      <label>Structure <select id="lab-structure"><option value="station">Station</option><option value="tower">Tower</option><option value="bridge">Bridge</option><option value="cave">Cave</option></select></label>
+      <label>Levels <input id="lab-depth" type="number" value="4" min="3" max="8"></label>
+      <button id="lab-volume">Solve volume</button>
+      <canvas id="lab-volume-view" width="240" height="180" aria-label="Axonometric preview of the solved volume"></canvas>
+      <button id="lab-obj" disabled>Export geometry and collision</button>
+      <output id="lab-volume-state"></output>
+    </details>
+    <details>
+      <summary>Timetable</summary>
+      <label>Rail route <select id="lab-service-route"></select></label>
+      <div class="toolset">
+        <label>Departure <input id="lab-start" type="number" value="0" min="0" max="499"></label>
+        <label>Interval <input id="lab-interval" type="number" value="24" min="1" max="500"></label>
+        <label>Priority <input id="lab-priority" type="number" value="1" min="0" max="9"></label>
+        <label>Capacity <input id="lab-capacity" type="number" value="40" min="1" max="500"></label>
+      </div>
+      <label class="check"><input id="lab-reverse" type="checkbox"> Reverse service direction</label>
+      <button id="lab-service-add">Add service</button><button id="lab-run-schedule">Run timetable</button>
+      <ul id="lab-services"></ul>
+      <label>Tick <input id="lab-timetable-tick" type="range" min="0" max="120" value="0"></label>
+      <output id="lab-timetable"></output>
+      <ol id="lab-trips"></ol>
+    </details>
+    <details>
+      <summary>Disruptions and scenarios</summary>
+      <label>Event <select id="lab-event"><option value="flood">Local flood</option><option value="closure">Closure</option><option value="development">New development</option></select></label>
+      <label>Radius <input id="lab-event-radius" type="number" value="2" min="0" max="8"></label>
+      <button id="lab-preview-event">Test at canvas center</button>
+      <button id="lab-keep-event" disabled>Keep repair</button>
+      <label>Scenario <select id="lab-scenario-kind"><option value="dungeon">Dungeon escape</option><option value="dispatch">Rail dispatch</option><option value="flood">Flood recovery</option></select></label>
+      <button id="lab-scenario">Generate playable scenario</button>
+      <div class="toolset" id="lab-movement" hidden>
+        <button data-move="up">Up</button><button data-move="down">Down</button>
+        <button data-move="left">Left</button><button data-move="right">Right</button>
+      </div>
+      <button id="lab-clear">Clear overlay</button>
+      <output id="lab-scenario-state"></output>
+    </details>
+    <details>
+      <summary>Pipeline graph</summary>
+      <ol id="lab-graph" aria-label="Pipeline graph"></ol>
+      <label>Stage <select id="lab-stage-type"><option>terrain</option><option>constraints</option><option>settlements</option><option>solve</option><option>simulation</option><option>volume</option><option>export</option></select></label>
+      <label>Input <select id="lab-stage-input"></select></label>
+      <button id="lab-stage-add">Add stage</button>
+      <label class="file">Load recipe<input id="lab-recipe-load" type="file" accept=".json"></label>
+      <label>Recipe JSON <textarea id="lab-recipe" rows="7" spellcheck="false"></textarea></label>
+      <button id="lab-pipeline">Run recipe</button><button id="lab-save-recipe">Save recipe</button>
+      <button id="lab-pipeline-export" disabled>Export stage results</button>
+      <output id="lab-pipeline-state"></output>
+    </details>
+    <details>
+      <summary>Three-way branch merge</summary>
+      <label>Common base <select id="lab-merge-base"></select></label>
+      <label>Incoming branch <select id="lab-merge-incoming"></select></label>
+      <button id="lab-merge">Merge into current project</button>
+      <output id="lab-merge-state"></output>
+      <div id="lab-conflicts"></div>
+    </details>
+    <details>
+      <summary>Solver benchmark</summary>
+      <button id="lab-bench">Benchmark current waypoints</button>
+      <output id="lab-bench-data"></output>
+    </details>
+  </section>
 </aside>
 </main>
 <script id="atlas-data" type="application/json">null</script>
 <script id="atlas-engine">
 /* ATLAS_ENGINE */
 </script>
+<script id="atlas-network">/* ATLAS_NETWORK */</script>
+<script id="atlas-volume">/* ATLAS_VOLUME */</script>
+<script id="atlas-lab">/* ATLAS_LAB */</script>
+<script id="atlas-lab-ui">/* ATLAS_LAB_UI */</script>
 <script id="atlas-app">
 /* ATLAS_APP */
 </script>

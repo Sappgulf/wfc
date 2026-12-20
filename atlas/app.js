@@ -1,6 +1,7 @@
 (() => {
   "use strict";
-  const A = Atlas;
+  const A = Atlas, N = AtlasNetwork;
+  let lab = null, labOverlay = null;
   const $ = id => document.getElementById(id);
   const canvas = $("canvas"), ctx = canvas.getContext("2d", { alpha: false });
   const minimap = $("minimap"), mini = minimap.getContext("2d", { alpha: false });
@@ -187,6 +188,24 @@
       g.fillRect(0, 0, w, h);
     }
     if (!interactive) return;
+    if (labOverlay) {
+      for (const marked of labOverlay.changed || []) {
+        const [x, y] = map.point(marked.x, marked.y);
+        g.fillStyle = "#eea25a65"; shape(g, x, y, s * .9, map.hex); g.fill();
+      }
+      for (const id of labOverlay.dungeon || []) {
+        const [cx, cy] = id.split(",").map(Number), [x, y] = map.point(cx, cy);
+        g.fillStyle = "#cbbad4"; shape(g, x, y, s * .92, map.hex); g.fill();
+      }
+      const marks = [...(labOverlay.trains || []).map(t => [t, "#fbdf98"]),
+        [labOverlay.exit, "#52d3a6"], [labOverlay.player, "#f4ad59"]];
+      for (const [p, color] of marks) {
+        if (!p) continue;
+        const [x, y] = map.point(p.x, p.y);
+        g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(4, s * .24), 0, Math.PI * 2); g.fill();
+        g.strokeStyle = "#18212a"; g.stroke();
+      }
+    }
     if (preview?.ok) line(g, map, preview.path, "#a2f6d9", Math.max(2, s * .13), [6, 4]);
     for (const p of diagnosis?.blockers || []) {
       const [x, y] = map.point(p.x, p.y);
@@ -295,7 +314,10 @@
       const item = document.createElement("li");
       item.append(document.createTextNode(route.kind + " · " + route.level + " · " + route.path.length + " cells "),
         button("Remove", () => {
-          project.routes.splice(i, 1); resetSimulation(); refreshRoutes(); redraw();
+          if (project.goal && route.goal) { status("Forget the network goal before removing one of its routes."); return; }
+          const old = project.routes;
+          project = N.rebindServices({ ...project, routes: old.filter((_, index) => index !== i) }, old);
+          resetSimulation(); refreshRoutes(); lab?.refresh(); redraw();
         }, "Remove route " + (i + 1)));
       return item;
     }));
@@ -358,9 +380,10 @@
     for (const { x, y } of pendingRepair || []) {
       const mask = project.masks[A.key(x, y)]; delete mask.block; delete mask.open;
     }
-    project.routes.push({ kind, level, path, points, cost });
+    const id = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + project.routes.length;
+    project.routes.push({ id, kind, level, path, points, cost });
     clearPreview(); project.waypoints = [];
-    resetSimulation(); refreshRoutes(); redraw(); status("Route kept.");
+    resetSimulation(); refreshRoutes(); lab?.refresh(); redraw(); status("Route kept.");
   });
   click("clear-points", () => { project.waypoints = []; clearPreview(); refreshRoutes(); redraw(); });
   on("route-level", "change", () => { if (project.waypoints.length > 1) plan(); });
@@ -386,14 +409,14 @@
       (event.clientY - rect.top) * canvas.height / rect.height);
   }
 
-  function setZoom(zoom) { view.zoom = clamp(zoom, .6, 5); redraw(); }
+  function setZoom(zoom) { view.zoom = clamp(zoom, .17, 5); redraw(); }
   on("canvas", "pointerdown", e => {
     if (recording || sequence || (e.button !== 0 && e.button !== 1)) return;
     canvas.setPointerCapture(e.pointerId);
     pointer = { point: mapPosition(e), x: e.clientX, y: e.clientY,
       mode: e.button === 1 || e.shiftKey ? "pan" : tool };
     if (pointer.mode !== "pan" && tool !== "waypoint") {
-      if (project.routes.length) pointer.beforeMasks = A.copy(project.masks);
+      pointer.beforeMasks = A.copy(project.masks);
       mark(pointer.point);
     }
   });
@@ -423,7 +446,7 @@
     const ended = pointer;
     pointer = null;
     if (ended?.mode === "waypoint") mark(mapPosition(e));
-    if (ended?.beforeMasks && !regenerate(project.seed)) {
+    if (ended?.beforeMasks && project.routes.length && !regenerate(project.seed)) {
       project.masks = ended.beforeMasks;
       status("Stroke reverted because it would block a saved route. The conflict is highlighted.");
       redraw();
@@ -446,7 +469,15 @@
       view.x = clamp(view.x + dx * speed, -9990, 9990);
       view.y = clamp(view.y + dy * speed, -9990, 9990);
       redraw();
-    } else if (e.key === "Enter" && tool !== "pan") mark({ x: Math.round(view.x), y: Math.round(view.y) });
+    } else if (e.key === "Enter" && tool !== "pan") {
+      const saved = tool !== "waypoint" && project.routes.length ? A.copy(project.masks) : null;
+      mark({ x: Math.round(view.x), y: Math.round(view.y) });
+      if (saved && !regenerate(project.seed)) {
+        project.masks = saved;
+        status("Stroke reverted because it would block a saved route.");
+        redraw();
+      }
+    }
   });
   click("zoom-in", () => setZoom(view.zoom * 1.25));
   click("zoom-out", () => setZoom(view.zoom / 1.25));
@@ -467,7 +498,7 @@
 
   function regenerate(seed) {
     if (!Number.isSafeInteger(seed)) throw new Error("Enter an integer seed.");
-    const result = A.reroute(project, seed);
+    const result = N.regenerate(project, seed);
     if (result.errors.length) {
       diagnosis = result.errors[0].result;
       status("Seed rejected: " + result.errors.length + " saved route(s) would break.");
@@ -476,7 +507,7 @@
     }
     project = result.project;
     clearPreview(); difference = null; $("comparison").hidden = true; $("diff").textContent = "";
-    resetSimulation(); refreshRoutes(); redraw();
+    labOverlay = null; resetSimulation(); refreshRoutes(); lab?.refresh(); redraw();
     $("seed").value = seed;
     status("Seed " + seed + " · constraints and locked chunks preserved.");
     return true;
@@ -510,8 +541,10 @@
     const roads = A.buildRoads(project, cx * A.SIZE, cy * A.SIZE);
     const retained = project.routes.filter(route => route.autoChunk !== A.key(cx, cy));
     if (retained.length + roads.length > 128) throw new Error("This project already contains 128 routes.");
-    project.routes = [...retained, ...roads.map(route => ({ ...route, autoChunk: A.key(cx, cy) }))];
-    refreshRoutes(); resetSimulation(); redraw();
+    const old = project.routes;
+    project = N.rebindServices({ ...project,
+      routes: [...retained, ...roads.map(route => ({ ...route, autoChunk: A.key(cx, cy) }))] }, old);
+    refreshRoutes(); resetSimulation(); lab?.refresh(); redraw();
     status(roads.length ? "Connected settlements with " + roads.length + " roads." : "No connected settlements in this chunk.");
   });
 
@@ -882,7 +915,7 @@
     project.branches.push({ id, name, parent: branchParent, state: projectSnapshot() });
     branchParent = id;
     $("branch-name").value = "";
-    refreshBranches(); status("Branch saved: " + name);
+    refreshBranches(); lab?.refresh(); status("Branch saved: " + name);
   });
 
   function replaceProject(value) {
@@ -893,7 +926,8 @@
     $("seed").value = project.seed; $("grid").value = project.grid;
     $("density").value = project.density; $("diff").textContent = ""; $("comparison").hidden = true;
     stopSequence(); clearPreview(); resetSimulation();
-    refreshRoutes(); refreshBranches(); refreshShots(); syncPack(); showEvent(); redraw();
+    labOverlay = null;
+    refreshRoutes(); refreshBranches(); refreshShots(); syncPack(); showEvent(); lab?.refresh(true); redraw();
   }
 
   click("save", () => { jsonFile(project, "world.atlas"); status("Project ready to save."); });
@@ -948,7 +982,7 @@
       benchmark = [];
       for (let start = 0; start < count; start += 4) {
         await new Promise(resolve => setTimeout(resolve, 0));
-        benchmark.push(...A.batch(batchSource, Math.min(4, count - start), cx * A.SIZE, cy * A.SIZE, start));
+        benchmark.push(...A.batch(batchSource, Math.min(4, count - start), cx * A.SIZE, cy * A.SIZE, start, N.regenerate));
         status("Ranked " + Math.min(count, start + 4) + " / " + count + " seeds…");
       }
       benchmark.sort((a, b) => b.score - a.score || a.seed - b.seed);
@@ -1040,6 +1074,15 @@
   });
   $("pin-tile").replaceChildren(...A.TERRAIN.map((tile, i) => option(tile, i)));
   new ResizeObserver(redraw).observe(canvas);
+  lab = AtlasLabUI.attach({ $, on, click, button, status, redraw, routeOptions,
+    project: () => project, replaceProject, setZoom, file: jsonFile,
+    center: () => ({ x: Math.round(view.x), y: Math.round(view.y) }),
+    origin: () => { const { cx, cy } = chunkAt(); return { x: cx * A.SIZE, y: cy * A.SIZE }; },
+    focus: (x, y) => { view.x = x; view.y = y; redraw(); },
+    overlay: value => { labOverlay = value; redraw(); },
+    archive: (files, name) => download(zip(Object.entries(files).map(([path, contents]) =>
+      [path, new TextEncoder().encode(contents)])), name)
+  });
   replaceProject(project);
   if (embedded?.view && Number.isFinite(embedded.view.x) && Number.isFinite(embedded.view.y) &&
       Number.isFinite(embedded.view.zoom)) Object.assign(view, embedded.view);

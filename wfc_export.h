@@ -665,6 +665,9 @@ static bool gallery_solve(int mode_idx, uint64_t seed, int w, int h) {
 static RGB sheet_cell[NMODES][48][24];
 static int sheet_w[NMODES], sheet_h[NMODES];
 static bool sheet_ready_ = false;   /* sheet_cell[] holds solved previews */
+static void preview_history_detach(void);
+static void preview_history_restore(void);
+
 static void sheet_scan(void) {
     /* Snapshot the live world so preview generation is observational. */
     int ow = W_, oh = H_, saved_mode = g_mode_idx;
@@ -678,8 +681,10 @@ static void sheet_scan(void) {
     int *orank = malloc(sizeof(int) * cells);
     int *ocomp = malloc(sizeof(int) * cells);
     RGB *ocomp_col = malloc(sizeof(RGB) * cells);
-    if (!odom || !oriver || !orank || !ocomp || !ocomp_col) {
+    uint8_t *opin = malloc(cells), *otile = malloc(cells);
+    if (!odom || !oriver || !orank || !ocomp || !ocomp_col || !opin || !otile) {
         free(odom); free(oriver); free(orank); free(ocomp); free(ocomp_col);
+        free(opin); free(otile);
         set_note("sheet unavailable: out of memory");
         return;
     }
@@ -688,6 +693,11 @@ static void sheet_scan(void) {
     memcpy(orank, river_rank_, sizeof(int) * cells);
     memcpy(ocomp, comp_, sizeof(int) * cells);
     memcpy(ocomp_col, comp_col_, sizeof(RGB) * cells);
+    memcpy(opin, studio_pin_, cells);
+    memcpy(otile, studio_tile_, cells);
+    int saved_pins = studio_pin_count_;
+    bool saved_brush = g_brush_enabled;
+    int saved_tile = g_brush_tile;
     uint64_t saved_seed = g_seed, saved_rs = rs_;
     int saved_decided = g_decided, saved_n_comp = n_comp_;
     int saved_n_river = n_river_, saved_river_show = g_river_show;
@@ -701,6 +711,7 @@ static void sheet_scan(void) {
     if (ph > 7) ph = 7;
     if (pw < 4) pw = 4;
     if (ph < 3) ph = 3;
+    preview_history_detach();
     for (int mi = 0; mi < NMODES; mi++) {
         bool solved = gallery_solve(mi, 42, pw, ph);
         sheet_w[mi] = pw;
@@ -724,6 +735,14 @@ static void sheet_scan(void) {
     memcpy(river_rank_, orank, sizeof(int) * cells);
     memcpy(comp_, ocomp, sizeof(int) * cells);
     memcpy(comp_col_, ocomp_col, sizeof(RGB) * cells);
+    memcpy(studio_pin_, opin, cells);
+    memcpy(studio_tile_, otile, cells);
+    studio_pin_count_ = saved_pins;
+    g_brush_enabled = saved_brush;
+    g_brush_tile = saved_tile;
+    free(opin); free(otile);
+    preview_history_restore();
+    macro_build();
     free(odom); free(oriver); free(orank); free(ocomp); free(ocomp_col);
     n_comp_ = saved_n_comp;
     n_river_ = saved_n_river;

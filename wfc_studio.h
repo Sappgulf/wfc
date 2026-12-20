@@ -327,7 +327,8 @@ static bool export_replay(const char *path) {
     int h = H_ * 3 < 160 ? H_ * 3 : 160;
     uint8_t *rgb = malloc((size_t)w * h * 3);
     bool ok = rgb != NULL;
-    uint64_t *live = dom_;
+    uint64_t *shown = dom_;
+    uint64_t *live = hist_live_ ? hist_live_ : shown;
     bool frozen = g_clock_frozen;
     double clock = g_clock_frozen_ms;
     clock_freeze_for_export();
@@ -349,7 +350,7 @@ static bool export_replay(const char *path) {
         buf_free(&encoded);
         buf_free(&png);
     }
-    dom_ = live;
+    dom_ = shown;
     g_clock_frozen = frozen;
     g_clock_frozen_ms = clock;
     free(rgb);
@@ -527,8 +528,10 @@ static void studio_checkpoint_key(int key, unsigned char c) {
         int n = snprintf(path, sizeof path, "%s/%s.wfcp", session_display_dir(), g_checkpoint_name);
         if (!len || n < 0 || (size_t)n >= sizeof path || access(path, F_OK) == 0)
             set_note("checkpoint needs a new name");
-        else
-            set_note(world_save_file(path) ? "checkpoint saved: %s" : "checkpoint failed: %s", path);
+        else {
+            bool ready = !g_session_dir[0] || wfc_session_ensure_dir(g_session_dir);
+            set_note(ready && world_save_file(path) ? "checkpoint saved: %s" : "checkpoint failed: %s", path);
+        }
         g_checkpoint_input = false;
     } else {
         if (c == 127 || c == 8) {

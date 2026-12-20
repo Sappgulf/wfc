@@ -9,9 +9,16 @@ def build(output):
     for marker, name in (
         ("ATLAS_CSS", "style.css"),
         ("ATLAS_ENGINE", "engine.js"),
+        ("ATLAS_NETWORK", "network.js"),
+        ("ATLAS_VOLUME", "volume.js"),
+        ("ATLAS_LAB", "lab.js"),
+        ("ATLAS_LAB_UI", "lab-ui.js"),
         ("ATLAS_APP", "app.js"),
     ):
-        page = page.replace(f"/* {marker} */", (root / name).read_text(), 1)
+        token = f"/* {marker} */"
+        if page.count(token) != 1:
+            raise ValueError(f"Expected exactly one {marker} marker")
+        page = page.replace(token, (root / name).read_text(), 1)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(page)
 

@@ -10,11 +10,13 @@ const Atlas = (() => {
   const key = (x, y) => x + "," + y;
   const coords = id => id.split(",").map(Number);
   const same = (a, b) => a.x === b.x && a.y === b.y;
+  const edgeKey = (a, b) => a < b ? a + "|" + b : b + "|" + a;
   const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
   const copy = value => JSON.parse(JSON.stringify(value));
 
   function hash(seed, x = 0, y = 0) {
-    let n = (seed | 0) ^ Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca77);
+    const high = Math.trunc(seed / 4294967296);
+    let n = (seed | 0) ^ Math.imul(high, 0x6a09e667) ^ Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca77);
     n = Math.imul(n ^ (n >>> 16), 0x21f0aaad);
     n = Math.imul(n ^ (n >>> 15), 0x735a2d97);
     return ((n ^ (n >>> 15)) >>> 0) / 4294967296;
@@ -41,26 +43,39 @@ const Atlas = (() => {
     };
   }
 
-  function validateProject(value) {
+  function validCoordinate(p) {
+    return p && Number.isInteger(p.x) && Number.isInteger(p.y) &&
+      Math.abs(p.x) <= 10_000 && Math.abs(p.y) <= 10_000;
+  }
+
+  function validateGoal(goal) {
+    if (!goal || !["rail", "road", "water", "circuit"].includes(goal.kind) ||
+        !["surface", "bridge", "tunnel"].includes(goal.level) || typeof goal.redundant !== "boolean" ||
+        !Array.isArray(goal.stations) || goal.stations.length < 2 || goal.stations.length > 8 ||
+        goal.stations.some(p => !validCoordinate(p)) ||
+        new Set(goal.stations.map(p => key(p.x, p.y))).size !== goal.stations.length)
+      throw new Error("A network goal needs 2–8 distinct stations, a route type and an elevation.");
+    return goal;
+  }
+
+  function validateProject(value, branch = false) {
     if (!value || value.version !== 1 || !Number.isSafeInteger(value.seed)) {
       throw new Error("Choose a valid Atlas project.");
     }
     if (!["square", "hex"].includes(value.grid) ||
-        typeof value.masks !== "object" || !value.masks ||
+        typeof value.masks !== "object" || !value.masks || Array.isArray(value.masks) ||
         !Array.isArray(value.waypoints) || !Array.isArray(value.routes) ||
-        !Array.isArray(value.branches) || !Array.isArray(value.shots) ||
+        (!branch && !Array.isArray(value.branches)) || !Array.isArray(value.shots) ||
         !Number.isFinite(value.density) || value.density < 0 || value.density > 1 ||
         !Number.isFinite(value.duration) || value.duration < 2 || value.duration > 30 ||
-        !value.chunks || typeof value.chunks !== "object") {
+        !value.chunks || typeof value.chunks !== "object" || Array.isArray(value.chunks)) {
       throw new Error("The Atlas project is incomplete.");
     }
-    const point = p => p && Number.isInteger(p.x) && Number.isInteger(p.y) &&
-      Math.abs(p.x) <= 10_000 && Math.abs(p.y) <= 10_000;
     if (value.waypoints.length > 32 || value.routes.length > 128 ||
-        value.waypoints.some(p => !point(p)) ||
+        value.waypoints.some(p => !validCoordinate(p)) ||
         value.routes.some(r => !r || !["surface", "bridge", "tunnel"].includes(r.level) ||
           !["rail", "road", "water", "circuit"].includes(r.kind) ||
-          !Array.isArray(r.path) || r.path.length > 2048 || r.path.some(p => !point(p))) ||
+          !Array.isArray(r.path) || r.path.length > 2048 || r.path.some(p => !validCoordinate(p))) ||
         value.shots.length > 120 ||
         Object.keys(value.masks).length > 200_000 ||
         Object.keys(value.chunks).length > 128) {
@@ -68,7 +83,14 @@ const Atlas = (() => {
     }
     const inBounds = (p, max) => Number.isFinite(p) && Math.abs(p) <= max;
     for (const [id, mask] of Object.entries(value.masks)) {
-      if (!/^-?\d+,-?\d+$/.test(id) || !mask || Array.isArray(mask) || typeof mask !== "object" ||
+      const c = /^-?\d+,-?\d+$/.test(id) ? coords(id) : [];
+      if (c.length !== 2 || !inBounds(c[0], 10000) || !inBounds(c[1], 10000) ||
+          !mask || Array.isArray(mask) || typeof mask !== "object" ||
+          (mask.prefer !== undefined && !inBounds(mask.prefer, 1)) ||
+          (mask.bias !== undefined && !inBounds(mask.bias, 1)) ||
+          (mask.sketch !== undefined && (!mask.sketch ||
+            !["coast", "street", "district"].includes(mask.sketch.kind) ||
+            !inBounds(mask.sketch.strength, 1) || mask.sketch.strength < 0)) ||
           (mask.tile !== undefined && (!Number.isInteger(mask.tile) || mask.tile < 0 || mask.tile >= TERRAIN.length)))
         throw new Error("A terrain mask contains an invalid cell or tile.");
     }
@@ -76,18 +98,34 @@ const Atlas = (() => {
       if (!/^-?\d+,-?\d+$/.test(id) || !Array.isArray(chunk) || chunk.length !== SIZE * SIZE ||
           chunk.some(tile => !Number.isInteger(tile) || tile < 0 || tile >= TERRAIN.length))
         throw new Error("A locked chunk contains invalid terrain.");
+    const directions = value.grid === "hex" ? HEX : SQUARE;
+    const routeIds = value.routes.flatMap(route => route.id === undefined ? [] : [route.id]);
+    if (new Set(routeIds).size !== routeIds.length) throw new Error("Route IDs must be unique.");
     if (value.routes.some(r => r.path.length < 2 || !Array.isArray(r.points) ||
-        r.points.length < 2 || r.points.length > 32 || r.points.some(p => !point(p)) ||
-        !Number.isFinite(r.cost)) || value.shots.some(s => !s ||
+        r.points.length < 2 || r.points.length > 32 || r.points.some(p => !validCoordinate(p)) ||
+        !same(r.points[0], r.path[0]) || !same(r.points.at(-1), r.path.at(-1)) ||
+        r.path.slice(1).some((p, i) => !directions.some(([dx, dy]) =>
+          p.x - r.path[i].x === dx && p.y - r.path[i].y === dy)) ||
+        !Number.isFinite(r.cost) || r.cost < 0 ||
+        (r.id !== undefined && (typeof r.id !== "string" || !r.id.length || r.id.length > 80))) || value.shots.some(s => !s ||
         !inBounds(s.time, value.duration) || s.time < 0 || !inBounds(s.x, 10_000) ||
-        !inBounds(s.y, 10_000) || !inBounds(s.zoom, 5) || s.zoom < .6 ||
+        !inBounds(s.y, 10_000) || !inBounds(s.zoom, 5) || s.zoom < .17 ||
         !inBounds(s.volume, .8) || !["day", "dusk", "night"].includes(s.light) ||
         !["linear", "smooth", "cut"].includes(s.ease) ||
         (s.track !== undefined && !["all", "camera", "lighting", "audio"].includes(s.track))))
       throw new Error("The project has invalid route or shot data.");
-    if (value.branches.length > 16 || value.branches.some(b => !b || typeof b.id !== "string" ||
+    const branches = value.branches || [];
+    if (branches.length > 16 || branches.some(b => !b || typeof b.id !== "string" ||
         typeof b.name !== "string" || !b.state || Object.hasOwn(b.state, "branches")))
       throw new Error("The project tree is invalid.");
+    for (const entry of branches) validateProject(entry.state, true);
+    if (value.goal) validateGoal(value.goal);
+    if (value.services !== undefined && (!Array.isArray(value.services) || value.services.length > 24 ||
+        value.services.some(s => !s || !Number.isInteger(s.route) || value.routes[s.route]?.kind !== "rail" ||
+          !Number.isInteger(s.start) || s.start < 0 || s.start > 499 ||
+          !Number.isInteger(s.interval) || s.interval < 1 || s.interval > 500 ||
+          !Number.isInteger(s.capacity) || s.capacity < 1 || s.capacity > 500)))
+      throw new Error("The timetable references an invalid route or trip.");
     if (value.pack) validatePack(value.pack);
     if (value.source) validateSource(value.source);
     return value;
@@ -117,11 +155,21 @@ const Atlas = (() => {
     const chunk = project.chunks[key(cx, cy)];
     const mask = maskAt(project, x, y);
     const index = (y - cy * SIZE) * SIZE + x - cx * SIZE;
+    const regional = project.hierarchy ?
+      terrain(project.seed ^ 0x6231, Math.floor(x / 6), Math.floor(y / 6), project.density) : null;
+    const detail = terrain(project.seed, x, y, clamp(project.density + (mask.bias || 0), 0, 1));
+    let planned = regional === 0 ? (detail === 2 ? 1 : 0) :
+      regional === 4 && detail > 1 ? Math.max(detail, 3) : detail;
+    const sketch = mask.sketch;
+    if (sketch && hash(project.seed ^ 0x19af, x, y) < sketch.strength) {
+      if (sketch.kind === "coast") planned = 1;
+      else if (sketch.kind === "district" || sketch.kind === "street") planned = 2;
+    }
     const ground = Number.isInteger(mask.tile) ? mask.tile :
-      (chunk?.length === SIZE * SIZE ? chunk[index] :
-        terrain(project.seed, x, y, clamp(project.density + (mask.bias || 0), 0, 1)));
-    const settlement = !mask.open && ground === 2 &&
-      hash(project.seed + 71, x, y) > 0.955;
+      (chunk?.length === SIZE * SIZE ? chunk[index] : planned);
+    const settlement = !mask.open && !mask.block && ground === 2 &&
+      hash(project.seed + 71, x, y) > (sketch?.kind === "district" ?
+        0.955 - sketch.strength * .4 : 0.955);
     return { x, y, ground, settlement, mask };
   }
 
@@ -182,8 +230,11 @@ const Atlas = (() => {
   }
 
   function search(project, start, end, options) {
-    const { kind = "rail", level = "surface", allowRepair = false } = options;
-    const steps = project.grid === "hex" ? HEX : SQUARE;
+    const { kind = "rail", level = "surface", allowRepair = false,
+      avoidEdges, strategy = "astar", order = 0 } = options;
+    const directions = project.grid === "hex" ? HEX : SQUARE;
+    const offset = Math.abs(order | 0) % directions.length;
+    const steps = directions.slice(offset).concat(directions.slice(0, offset));
     const startId = key(start.x, start.y), endId = key(end.x, end.y);
     const left = Math.min(start.x, end.x) - 18, right = Math.max(start.x, end.x) + 18;
     const top = Math.min(start.y, end.y) - 18, bottom = Math.max(start.y, end.y) + 18;
@@ -197,21 +248,24 @@ const Atlas = (() => {
           "Water needs a bridge or tunnel" : null;
     if (reasonAt(cellAt(project, start.x, start.y)) && !allowRepair)
       return { ok: false, reason: "Starting waypoint is blocked.", blockers: [start] };
+    let visited = 0;
     queue.push({ ...start, cost: 0, rank: 0 });
     while (queue.items.length) {
       const here = queue.pop(), id = key(here.x, here.y);
       if (here.cost !== cost.get(id)) continue;
+      visited++;
       if (id === endId) {
         const path = [];
         for (let at = endId; at; at = previous.get(at)) {
           const [x, y] = coords(at); path.push({ x, y });
         }
-        return { ok: true, path: path.reverse(), cost: here.cost,
+        return { ok: true, path: path.reverse(), cost: here.cost, visited, discovered: cost.size,
           blockers: [...blockers.values()].slice(0, 80) };
       }
       for (const [dx, dy] of steps) {
         const x = here.x + dx, y = here.y + dy;
-        if (x < left || x > right || y < top || y > bottom) continue;
+        if (x < left || x > right || y < top || y > bottom || Math.abs(x) > 10_000 ||
+            Math.abs(y) > 10_000 || avoidEdges?.has(edgeKey(id, key(x, y)))) continue;
         const cell = cellAt(project, x, y), next = key(x, y), reason = reasonAt(cell);
         if (reason) {
           blockers.set(next, { x, y, reason });
@@ -219,31 +273,34 @@ const Atlas = (() => {
         }
         const base = kind === "water" ? [0.65, 1.0, 2.6, 4.3, 8][cell.ground] :
           level === "surface" ? [30, 1.8, 1.1, 2.7, 5.5][cell.ground] : 1.9;
-        const nextCost = here.cost + Math.max(0.4, base - (cell.mask.prefer || 0)) +
+        const nextCost = here.cost + Math.max(0.4, base - (cell.mask.prefer || 0) -
+          (cell.mask.sketch?.kind === "street" ? cell.mask.sketch.strength * 1.6 : 0)) +
           (reason ? 45 : 0);
         if (nextCost >= (cost.get(next) ?? Infinity)) continue;
         cost.set(next, nextCost);
         previous.set(next, id);
         const dxEnd = Math.abs(x - end.x), dyEnd = Math.abs(y - end.y);
         const dist = project.grid === "hex" ? Math.max(dxEnd, dyEnd) : dxEnd + dyEnd;
-        queue.push({ x, y, cost: nextCost, rank: nextCost + dist * 0.4 });
+        queue.push({ x, y, cost: nextCost, rank: nextCost + (strategy === "dijkstra" ? 0 : dist * 0.4) });
       }
     }
-    return { ok: false, reason: "Constraints block a connection.", blockers: [...blockers.values()].slice(0, 80) };
+    return { ok: false, reason: "Constraints block a connection.", visited, discovered: cost.size, blockers: [...blockers.values()].slice(0, 80) };
   }
 
   function planRoute(project, points, options = {}) {
     if (points.length < 2) return { ok: false, reason: "Place at least two waypoints.", blockers: [] };
     const path = [];
-    let cost = 0;
+    let cost = 0, visited = 0, discovered = 0;
     for (let i = 1; i < points.length; i++) {
       const result = search(project, points[i - 1], points[i], options);
       if (!result.ok) return result;
       path.push(...(i > 1 ? result.path.slice(1) : result.path));
       cost += result.cost;
+      visited += result.visited;
+      discovered = Math.max(discovered, result.discovered);
       if (path.length > 2048) return { ok: false, reason: "Route exceeds 2,048 cells.", blockers: [] };
     }
-    return { ok: true, path, cost, blockers: [] };
+    return { ok: true, path, cost, visited, discovered, blockers: [] };
   }
 
   function repairOptions(project, points, options) {
@@ -302,6 +359,8 @@ const Atlas = (() => {
     const size = pack.grid === "hex" ? 6 : 4;
     for (const tile of pack.tiles) {
       if (!tile || typeof tile.name !== "string" || !/^#[0-9a-f]{6}$/i.test(tile.color) ||
+          (tile.pattern !== undefined && (!Array.isArray(tile.pattern) ||
+            ![1, 9].includes(tile.pattern.length) || tile.pattern.some(p => !/^#[0-9a-f]{6}$/i.test(p)))) ||
           (tile.pixels && (!Array.isArray(tile.pixels) || tile.pixels.length !== 64 ||
             tile.pixels.some(p => p !== null && !/^#[0-9a-f]{6}$/i.test(p)))) ||
           !Array.isArray(tile.edges) || tile.edges.length !== size ||
@@ -479,11 +538,11 @@ const Atlas = (() => {
     return state;
   }
 
-  function batch(project, count, ox, oy, start = 0) {
+  function batch(project, count, ox, oy, start = 0, regenerate = reroute) {
     const ranked = [];
     for (let i = start; i < start + count; i++) {
       const seed = i ? Math.floor(hash(project.seed, i) * 2147483647) : project.seed;
-      const result = reroute(project, seed);
+      const result = regenerate(project, seed);
       if (result.errors.length) continue;
       const histogram = [0, 0, 0, 0, 0];
       for (let y = oy; y < oy + SIZE; y++) for (let x = ox; x < ox + SIZE; x++)
@@ -540,7 +599,7 @@ const Atlas = (() => {
         tiles: [{ id: 5, properties: [{ name: "solid", type: "bool", value: true }] }] }] };
   }
 
-  return { SIZE, TERRAIN, PALETTE, HEX, SQUARE, key, same, hash, copy, clamp, newProject, validateSource,
+  return { SIZE, TERRAIN, PALETTE, HEX, SQUARE, key, edgeKey, same, hash, copy, clamp, newProject, validateSource, validateGoal,
     validateProject, cellAt, pinChunk, paint, planRoute, repairOptions, reroute, settlements,
     buildRoads, validatePack, defaultPack, rotateTile, solvePack, learnImage, shotAt,
     simulation, simulate, batch, tiled };
