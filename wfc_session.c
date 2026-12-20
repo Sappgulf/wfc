@@ -40,7 +40,7 @@ static bool session_candidate(const char *name) {
     if (len < 4 || (len >= 5 && !strcmp(name + len - 5, ".meta"))) return false;
     const char *dot = strrchr(name, '.');
     return dot && (!strcmp(dot, ".wfc") || !strcmp(dot, ".bin") ||
-                   !strcmp(dot, ".snapshot"));
+                   !strcmp(dot, ".snapshot") || !strcmp(dot, ".wfcp"));
 }
 
 static void copy_line_value(char *dst, size_t cap, const char *line,

@@ -976,6 +976,8 @@ static void gif_blocks(Buf *o, const uint8_t *d, size_t n) {
 }
 
 typedef struct { uint8_t *px; int pw, ph; } Frame;
+static int g_gif_delay_cs = 40;
+static bool g_gif_camera;
 static Frame *g_frames;
 static int g_nframes, g_fcap;
 static int g_gif_on = 0;
@@ -1000,7 +1002,8 @@ static void capture_frame(void) {
         int cy = y / 16, iy = (y / f) % art;
         for (int x = 0; x < pw; x++) {
             int cx = x / 16, ix = (x / f) % art;
-            RGB c = img_px(cx, cy, ix, iy, art);
+            RGB c = img_px(g_gif_camera ? (cx + g_vx) % W_ : cx,
+                           g_gif_camera ? (cy + g_vy) % H_ : cy, ix, iy, art);
             size_t i = ((size_t)y * pw + x) * 3;
             rgb[i] = c.r; rgb[i + 1] = c.g; rgb[i + 2] = c.b;
         }
@@ -1031,7 +1034,9 @@ static bool write_gif(const char *path) {
     int written = 0;
     for (int i = 0; i < g_nframes; i++) {
         if (g_frames[i].pw != pw || g_frames[i].ph != ph) continue; /* resize mid-recording */
-        buf_put(&o, "\x21\xF9\x04\x00\x28\x00\x00\x00", 8); /* 40cs = 400ms? no: 0x28=40 -> 0.4s */
+        buf_put(&o, "\x21\xF9\x04\x00", 4);
+        buf_u16(&o, g_gif_delay_cs);
+        buf_u16(&o, 0);
         buf_u8(&o, 0x2C);
         buf_u16(&o, 0); buf_u16(&o, 0); buf_u16(&o, pw); buf_u16(&o, ph);
         buf_u8(&o, 0);

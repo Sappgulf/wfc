@@ -132,6 +132,31 @@ class InteractiveTests(unittest.TestCase):
         if self.session:
             self.session.close()
 
+    def test_studio_directs_exports_and_branches_in_the_live_workspace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "yard.wfcp"
+            replay = Path(directory) / "yard.html"
+            self.session = Session("--studio", "--mode", "rail", "--seed", "4242",
+                                   "--w", "12", "--h", "8", "--project", str(project),
+                                   "--replay", str(replay))
+            def screen(keys, text):
+                raw = self.session.send_until(keys, lambda data: text in plain(data))
+                self.assertIn(text, plain(raw)[-12000:])
+
+            screen(b"/rail", "PICK A WORLD")
+            screen(b"\r", "WFC STUDIO / INSPECTOR")
+            screen(b"", "100%")
+            screen(b"K1\r2l\rp", "Director 8s PREVIEW")
+            screen(b"KS", "project saved")
+            self.assertTrue(project.read_bytes().startswith(b"WFC1\x02"))
+            screen(b"O", "replay saved")
+            self.assertIn("const frames=[", replay.read_text())
+            screen(b"E", "EVOLUTION LAB")
+            screen(b"f", "Depth 1")
+            screen(b"b", "Depth 0")
+            screen(b"\r", "kept variant")
+
+
     def test_picker_filters_and_previews_the_selected_world(self):
         self.session = Session()
         opened = self.session.send_until(b"/", lambda o: preview_label(o) == "circuit")

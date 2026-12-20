@@ -12,6 +12,38 @@ make
 The mode registry is authoritative. Run `./wfc --list-modes` for the current
 37 names, or `./wfc --modes` for each name, family, musical key, and design note.
 
+## Studio workspace
+
+Run `./wfc --studio --mode rail` or press `V` in a single classic world to
+open the workspace. The canvas holds after solving. Wider terminals show the
+inspector, and `/` searches the world library beside the canvas. Smaller
+terminals use the full-screen picker. Use the left and right arrows to scrub
+the collapse and return to live. Shift+arrows pan a cropped canvas.
+
+- **Shape a region.** Hover each corner and press `G`. On a solved canvas,
+  `J` regenerates the rectangle, `M` pins it, and `A` applies the active
+  brush tile wherever the rectangle is unpinned. `N` connects opposite
+  corners in Rail, Streets, Circuit or Pipes and pins the new route. The solver
+  tries both turns of an L-shaped route, keeping existing pins and cells
+  outside the selected rectangle fixed. Selections for regeneration, painting
+  and routes are limited to 1,024 cells. Use `u`/`U` for undo/redo or `C` to
+  save a named checkpoint accessible from the `B` browser.
+- **Explore variants.** Press `E` for previews. Arrows or number keys select a
+  candidate. Enter keeps it, `f` generates its descendants, `b` returns to the
+  parent, and `r` cycles overall, topology and diversity ranking. Pin cells
+  before opening the lab to carry those features into each candidate.
+- **Direct a loop.** Press `K`, pick a time slot with `1`–`8`, and use
+  `h j k l` for camera position, `y` for palette, `w` for weather, `d` for
+  day lighting, and `a` for audio. Enter records the slot. Use `+`/`-` to
+  set a 2–20 second duration, `p` to preview, and `g` to export
+  `director.gif` at 10 fps. GIFs are silent.
+- **Save and share.** `S` writes `world.wfcp` with the grid, pins, generator
+  settings, Director keyframes and up to 64 collapse frames. Reopen it with
+  `./wfc world.wfcp`. `O` writes a self-contained `world-replay.html` that
+  can play or scrub the collapse in a browser. Use `--project FILE.wfcp` and
+  `--replay FILE.html` to choose paths. A headless run writes the requested
+  artifacts automatically.
+
 ## The thirty-seven worlds
 
 | mode     | design                                           |

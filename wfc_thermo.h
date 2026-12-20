@@ -858,6 +858,8 @@ static void render_status(int vh, int ch) {
     if (!strcmp(phase, "error")) status_color = (RGB){255, 112, 112};
     fb_fg(status_color);
     fb_puts(" ");
+    if (g_workspace && g_terminal_cols > 2 && strlen(line) > (size_t)g_terminal_cols - 2)
+        line[g_terminal_cols - 2] = 0;
     fb_puts(line);
     fb_puts("\x1b[K");
     fb_bg((RGB){0, 0, 0});
@@ -1125,37 +1127,6 @@ static void render_observatory(void) {
     frame_end();
 }
 
-static void render_evolution_lab(void) {
-    QualityHotspot hotspot = quality_hotspot();
-    char line[256];
-    fb_reset();
-    fb_puts("\x1b[H\x1b[2J");
-    fb_fg((RGB){255, 210, 130});
-    fb_puts("EVOLUTION LAB\n\n");
-    fb_fg((RGB){220, 225, 235});
-    snprintf(line, sizeof line, "mode %-10s  focus %-10s  base seed %llu\n",
-             mode_name(), quality_profile().focus,
-             (unsigned long long)g_evolution_winner_seed);
-    fb_puts(line);
-    snprintf(line, sizeof line, "winner quality %.3f  hotspot (%d,%d) %s %.3f\n\n",
-             g_evolution_n > 0 ? g_evolution_scores[0] : g_quality_live,
-             hotspot.x, hotspot.y, hotspot.reason, hotspot.score);
-    fb_puts(line);
-    fb_puts("rank  seed                 quality\n");
-    for (int i = 0; i < g_evolution_n; i++) {
-        snprintf(line, sizeof line, " %2d   %-20llu  %.4f%s\n", i + 1,
-                 (unsigned long long)g_evolution_seeds[i],
-                 quality_clamp(g_evolution_scores[i]),
-                 i == 0 ? "  <- winner" : "");
-        fb_puts(line);
-    }
-    fb_puts("\nE return   Q heatmap   l observatory   F fit fullscreen   P pin/unpin   q quit");
-    fb_puts("\x1b[0m");
-    frame_begin();
-    fwrite(fb_, 1, fblen_, stdout);
-    frame_end();
-}
-
 /* key + mouse handling: returns request code 0 none, 1 new map, 2 quit */
 static uint64_t *snap_;
 
@@ -1163,7 +1134,7 @@ static uint64_t *snap_;
 static uint64_t *undo_[UNDO_N];
 static uint8_t *undo_pin_[UNDO_N];
 static uint8_t *undo_tile_[UNDO_N];
-static int undo_len_ = 0, undo_pos_ = 0;
+static int undo_len_ = 0, undo_pos_ = 0, redo_len_ = 0;
 void click_bufs_invalidate(void) {
     free(snap_); snap_ = NULL;
     for (int i = 0; i < UNDO_N; i++) {
@@ -1171,7 +1142,7 @@ void click_bufs_invalidate(void) {
         free(undo_pin_[i]); undo_pin_[i] = NULL;
         free(undo_tile_[i]); undo_tile_[i] = NULL;
     }
-    undo_len_ = 0; undo_pos_ = 0;
+    undo_len_ = redo_len_ = undo_pos_ = 0;
     hist_clear();
 }
 

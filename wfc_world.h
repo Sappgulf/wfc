@@ -190,6 +190,15 @@ static bool g_session_dir_explicit = false;
 static bool g_session_favorite = false;
 static char g_session_annotation[WFC_SESSION_NAME_CAP] = {0};
 static bool g_director = false;
+static bool g_workspace = false;
+static int g_studio_canvas_width, g_studio_canvas_height;
+static int g_terminal_cols = 80, g_terminal_rows = 24;
+static int g_selection_x = -1, g_selection_y = -1;
+static int g_selection_end_x = -1, g_selection_end_y = -1;
+static void studio_panel(int vw, int vh, int cw, int ch);
+static bool studio_in_region(int x, int y);
+static char g_project_path[512] = "world.wfcp";
+static char g_replay_path[512];
 static bool g_open_requested = false;
 static bool g_brush_enabled = false;
 static int g_brush_tile = 0;
@@ -202,6 +211,14 @@ static bool g_evolve_view = false;
 static bool g_evolve_was_paused = false;
 #define EVOLUTION_MAX 8
 static int g_evolution_n = 0;
+static int g_evolution_focus = 0;
+static int g_evolution_selected = 0;
+static uint64_t g_evolution_parent;
+#define EVOLUTION_PREVIEW_W 12
+#define EVOLUTION_PREVIEW_H 5
+static unsigned char g_evolution_preview[EVOLUTION_MAX][EVOLUTION_PREVIEW_H][EVOLUTION_PREVIEW_W][3];
+static uint64_t *g_evolution_maps[EVOLUTION_MAX];
+static size_t g_evolution_cells;
 static uint64_t g_evolution_seeds[EVOLUTION_MAX];
 static double g_evolution_scores[EVOLUTION_MAX];
 static uint64_t g_evolution_winner_seed = 0;
@@ -1037,6 +1054,7 @@ static uint64_t grid_cell_mask(int x, int y) {
 }
 static void grid_reset(void) {
     hist_clear();
+    g_selection_x = g_selection_y = g_selection_end_x = g_selection_end_y = -1;
     hist_stride_ = W_ * H_ > 8000 ? 4 : 1;
     for (int y = 0; y < H_; y++)
         for (int x = 0; x < W_; x++) {

@@ -267,6 +267,8 @@ static void raw_on(void) {
 }
 
 static void term_fit_for(int term_cols, int term_rows) {
+    g_terminal_cols = term_cols > 0 ? term_cols : 80;
+    g_terminal_rows = term_rows > 0 ? term_rows : 24;
     int cw = strcmp(mode_name(), "terrain") ? 4 : 2;
     int ch = strcmp(mode_name(), "terrain") ? 2 : 1;
     int mw = 140, mh = 70; /* auto caps */
@@ -287,14 +289,17 @@ static void term_fit_for(int term_cols, int term_rows) {
     if (W_ < 4) W_ = 4;
     if (H_ < 4) H_ = 4;
 }
-static void term_fit(void) {
+static void term_viewport(void) {
     struct winsize ws = {0};
-    int term_cols = 0, term_rows = 0;
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) {
-        term_cols = ws.ws_col;
-        term_rows = ws.ws_row;
-    }
-    term_fit_for(term_cols, term_rows);
+    bool measured = ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0;
+    g_terminal_cols = measured && ws.ws_col ? ws.ws_col : 80;
+    g_terminal_rows = measured && ws.ws_row ? ws.ws_row : 24;
+}
+
+static void term_fit(void) {
+    term_viewport();
+    if (g_is_tty) term_fit_for(g_terminal_cols, g_terminal_rows);
+    else term_fit_for(0, 0);
 }
 static void apply_size(void) {
     int ow = W_, oh = H_;

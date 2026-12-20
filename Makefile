@@ -9,7 +9,7 @@ MACOS_ARCH := $(shell uname -m)
 # wfc's main program still includes the world/render/UI parts in order. The
 # filesystem, command, and solver seams are real separately compiled modules;
 # listing both parts and modules keeps incremental rebuilds honest.
-PARTS = wfc_world.h wfc_render.h wfc_export.h wfc_audio.h wfc_thermo.h wfc_ui.h
+PARTS = wfc_studio.h wfc_world.h wfc_render.h wfc_export.h wfc_audio.h wfc_thermo.h wfc_ui.h
 MODULES = wfc_artifact.c wfc_commands.c wfc_core.c wfc_mode.c wfc_platform.c \
 	wfc_quality.c wfc_session.c wfc_solver.c
 HEADERS = wfc_artifact.h wfc_commands.h wfc_core.h wfc_mode.h wfc_platform.h \

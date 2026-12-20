@@ -17,9 +17,12 @@
  * collapse backwards and forwards while pausing the solve. */
 #define HIST_N 384
 static uint64_t *hist_bufs_[HIST_N];
+static uint64_t *hist_live_;
+static int hist_live_decided_;
 static int hist_len_ = 0, hist_pos_ = -1;  /* -1 = live */
 static void hist_clear(void) {
     for (int i = 0; i < HIST_N; i++) { free(hist_bufs_[i]); hist_bufs_[i] = NULL; }
+    free(hist_live_); hist_live_ = NULL;
     hist_len_ = 0; hist_pos_ = -1; hist_cnt_ = 0;
     g_replay_len = 0; g_replay_pos = -1;
 }
@@ -48,21 +51,42 @@ static void hist_push(void) {
     }
     g_replay_pos = -1;
 }
+static void hist_return_live(void) {
+    if (!hist_live_) return;
+    memcpy(dom_, hist_live_, sizeof *dom_ * (size_t)W_ * H_);
+    free(hist_live_);
+    hist_live_ = NULL;
+    hist_pos_ = g_replay_pos = -1;
+    g_decided = hist_live_decided_;
+    full_repaint_ = true;
+}
+
+static void hist_show(void) {
+    size_t cells = (size_t)W_ * H_;
+    memcpy(dom_, hist_bufs_[hist_pos_], sizeof *dom_ * cells);
+    g_decided = (int)wfc_core_count_singletons(dom_, cells);
+    g_replay_pos = hist_pos_;
+    full_repaint_ = true;
+}
+
 static bool hist_back(void) {
     if (hist_pos_ == -1) {
         if (hist_len_ == 0) return false;
+        size_t cells = (size_t)W_ * H_;
+        hist_live_ = malloc(sizeof *dom_ * cells);
+        if (!hist_live_) return false;
+        memcpy(hist_live_, dom_, sizeof *dom_ * cells);
+        hist_live_decided_ = g_decided;
         hist_pos_ = hist_len_ - 1;
     } else if (hist_pos_ > 0) hist_pos_--;
     else return false;
-    memcpy(dom_, hist_bufs_[hist_pos_], sizeof(uint64_t) * (size_t)W_ * H_);
-    g_replay_pos = hist_pos_;
+    hist_show();
     return true;
 }
 static bool hist_fwd(void) {
-    if (hist_pos_ < 0 || hist_pos_ >= hist_len_ - 1) return false;
-    hist_pos_++;
-    memcpy(dom_, hist_bufs_[hist_pos_], sizeof(uint64_t) * (size_t)W_ * H_);
-    g_replay_pos = hist_pos_;
+    if (hist_pos_ < 0) return false;
+    if (hist_pos_ == hist_len_ - 1) hist_return_live();
+    else { hist_pos_++; hist_show(); }
     return true;
 }
 
@@ -142,6 +166,52 @@ static bool dispatch_hero_key(int c) {
  * after truncation or on another architecture. */
 #define WORLD_SAVE_MAGIC UINT32_C(0x31434657) /* bytes: WFC1 */
 #define WORLD_SAVE_VERSION UINT32_C(1)
+#define WORLD_PROJECT_VERSION UINT32_C(2)
+#define PROJECT_HISTORY_MAX 64
+#define PROJECT_HISTORY_CELLS (1024u * 1024u)
+#define DIRECTOR_KEYS 8
+
+typedef struct {
+    uint32_t x, y, theme, flags;
+} DirectorKey;
+
+enum {
+    SHOT_WEATHER = 1, SHOT_DAY = 2, SHOT_SOUND = 4, SHOT_NO_BLOOM = 8,
+    SHOT_COLOR_ASSIST = 16
+};
+
+static DirectorKey g_director_keys[DIRECTOR_KEYS];
+static uint32_t g_director_key_mask;
+static uint32_t g_director_duration = 8;
+
+static bool project_extension(const char *path) {
+    size_t n = strlen(path);
+    return n >= 5 && !strcmp(path + n - 5, ".wfcp");
+}
+
+static uint32_t studio_look_flags(void) {
+    return (!g_no_weather ? SHOT_WEATHER : 0) |
+           (g_daycycle ? SHOT_DAY : 0) | (g_sound ? SHOT_SOUND : 0) |
+           (g_no_bloom ? SHOT_NO_BLOOM : 0) | (g_colorblind ? SHOT_COLOR_ASSIST : 0);
+}
+
+static void studio_apply_look(uint32_t flags) {
+    g_no_weather = !(flags & SHOT_WEATHER);
+    g_daycycle = (flags & SHOT_DAY) != 0;
+    g_sound = (flags & SHOT_SOUND) != 0;
+    g_no_bloom = (flags & SHOT_NO_BLOOM) != 0;
+    g_colorblind = (flags & SHOT_COLOR_ASSIST) != 0;
+}
+
+static DirectorKey director_capture_look(void) {
+    return (DirectorKey){
+        (uint32_t)((g_vx % W_ + W_) % W_) * 1000 / (unsigned)W_,
+        (uint32_t)((g_vy % H_ + H_) % H_) * 1000 / (unsigned)H_,
+        (uint32_t)g_theme, studio_look_flags()
+    };
+}
+
+
 #define WORLD_SAVE_MAX_CELLS ((size_t)1000000)
 #define WORLD_HASH_OFFSET UINT64_C(1469598103934665603)
 
@@ -204,19 +274,86 @@ static bool world_save_dims(uint32_t w, uint32_t h, size_t *cells_out) {
     return true;
 }
 
+static bool director_write_key(FILE *f, DirectorKey k, uint64_t *hash) {
+    return world_put_u32(f, k.x, hash) && world_put_u32(f, k.y, hash) &&
+           world_put_u32(f, k.theme, hash) && world_put_u32(f, k.flags, hash);
+}
+
+static bool director_read_key(FILE *f, DirectorKey *k, uint64_t *hash) {
+    return world_get_u32(f, &k->x, hash) && k->x < 1000 &&
+           world_get_u32(f, &k->y, hash) && k->y < 1000 &&
+           world_get_u32(f, &k->theme, hash) && k->theme < 8 &&
+           world_get_u32(f, &k->flags, hash) && k->flags < 32;
+}
+
+static int project_history_count(size_t cells) {
+    size_t count = PROJECT_HISTORY_CELLS / cells;
+    if (count > PROJECT_HISTORY_MAX) count = PROJECT_HISTORY_MAX;
+    return hist_len_ < (int)count ? hist_len_ : (int)count;
+}
+
+static bool project_write(FILE *f, size_t cells, uint64_t *hash) {
+    int frames = project_history_count(cells);
+    if (!director_write_key(f, director_capture_look(), hash) ||
+        !world_put_u32(f, (uint32_t)g_speed, hash) ||
+        !world_put_u64(f, rs_, hash) ||
+        !world_put_u32(f, g_director_duration, hash) ||
+        !world_put_u32(f, g_director_key_mask, hash) ||
+        !world_put_u32(f, (uint32_t)frames, hash)) return false;
+    for (int k = 0; k < DIRECTOR_KEYS; k++)
+        if ((g_director_key_mask & (1u << k)) &&
+            !director_write_key(f, g_director_keys[k], hash)) return false;
+    for (int frame = hist_len_ - frames; frame < hist_len_; frame++)
+        for (size_t i = 0; i < cells; i++)
+            if (!world_put_u64(f, hist_bufs_[frame][i], hash)) return false;
+    return true;
+}
+
 typedef struct {
     uint32_t mode, w, h, ntiles, bias_milli, pin_count;
     uint64_t seed;
     size_t cells;
     uint64_t *domains;
     uint8_t *pins, *pin_tiles;
+    uint32_t version, speed, duration, key_mask, frame_count;
+    uint64_t rng;
+    DirectorKey look, keys[DIRECTOR_KEYS];
+    uint64_t *frames[PROJECT_HISTORY_MAX];
 } WorldSnapshot;
+
+static bool project_read(FILE *f, WorldSnapshot *snapshot, size_t cells,
+                         uint32_t tiles, uint64_t *hash) {
+    if (!director_read_key(f, &snapshot->look, hash) ||
+        !world_get_u32(f, &snapshot->speed, hash) ||
+        snapshot->speed < 1 || snapshot->speed > (uint32_t)MAX_SPEED ||
+        !world_get_u64(f, &snapshot->rng, hash) ||
+        !world_get_u32(f, &snapshot->duration, hash) ||
+        snapshot->duration < 2 || snapshot->duration > 20 ||
+        !world_get_u32(f, &snapshot->key_mask, hash) ||
+        snapshot->key_mask >= (1u << DIRECTOR_KEYS) ||
+        !world_get_u32(f, &snapshot->frame_count, hash) ||
+        snapshot->frame_count > PROJECT_HISTORY_MAX ||
+        snapshot->frame_count > PROJECT_HISTORY_CELLS / cells) return false;
+    for (int k = 0; k < DIRECTOR_KEYS; k++)
+        if ((snapshot->key_mask & (1u << k)) &&
+            !director_read_key(f, &snapshot->keys[k], hash)) return false;
+    for (uint32_t frame = 0; frame < snapshot->frame_count; frame++) {
+        uint64_t *domains = malloc(cells * sizeof *domains);
+        if (!domains) return false;
+        snapshot->frames[frame] = domains;
+        for (size_t i = 0; i < cells; i++)
+            if (!world_get_u64(f, &domains[i], hash) ||
+                !wfc_core_domain_valid(domains[i], tiles)) return false;
+    }
+    return true;
+}
 
 static void world_snapshot_free(WorldSnapshot *snapshot) {
     if (!snapshot) return;
     free(snapshot->domains);
     free(snapshot->pins);
     free(snapshot->pin_tiles);
+    for (int i = 0; i < PROJECT_HISTORY_MAX; i++) free(snapshot->frames[i]);
     memset(snapshot, 0, sizeof *snapshot);
 }
 
@@ -279,7 +416,7 @@ static bool world_snapshot_semantically_valid(const WorldSnapshot *snapshot) {
 }
 
 static bool world_save_file(const char *path) {
-    if (!path || !*path || strlen(path) >= sizeof g_world_path ||
+    if (hist_pos_ >= 0 || !path || !*path || strlen(path) >= sizeof g_world_path ||
         W_ <= 0 || H_ <= 0 || ntiles_ <= 0 || ntiles_ > MAXT || !dom_ ||
         !studio_pin_ || !studio_tile_) return false;
     size_t cells;
@@ -299,9 +436,10 @@ static bool world_save_file(const char *path) {
     FILE *f = wfc_artifact_open(path, temp, sizeof temp);
     if (!f) return false;
 
+    bool project = project_extension(path);
     uint64_t hash = WORLD_HASH_OFFSET;
     bool ok = world_put_u32(f, WORLD_SAVE_MAGIC, NULL) &&
-              world_put_u32(f, WORLD_SAVE_VERSION, NULL) &&
+              world_put_u32(f, project ? WORLD_PROJECT_VERSION : WORLD_SAVE_VERSION, NULL) &&
               world_put_u32(f, (uint32_t)g_mode_idx, &hash) &&
               world_put_u32(f, (uint32_t)W_, &hash) &&
               world_put_u32(f, (uint32_t)H_, &hash) &&
@@ -316,6 +454,7 @@ static bool world_save_file(const char *path) {
         ok = world_put_u32(f, (uint32_t)i, &hash) &&
              world_put_u32(f, studio_tile_[i], &hash);
     }
+    if (ok && project) ok = project_write(f, cells, &hash);
     if (ok) ok = world_put_u64(f, hash, NULL);
     if (ok) return wfc_artifact_commit(f, temp, path);
     wfc_artifact_abort(f, temp);
@@ -336,7 +475,8 @@ static bool world_snapshot_read(const char *path, WorldSnapshot *snapshot) {
     uint64_t hash = WORLD_HASH_OFFSET;
     bool ok = world_get_u32(f, &magic, NULL) &&
               world_get_u32(f, &version, NULL) &&
-              magic == WORLD_SAVE_MAGIC && version == WORLD_SAVE_VERSION &&
+              magic == WORLD_SAVE_MAGIC &&
+              (version == WORLD_SAVE_VERSION || version == WORLD_PROJECT_VERSION) &&
               world_get_u32(f, &mode, &hash) &&
               world_get_u32(f, &w, &hash) && world_get_u32(f, &h, &hash) &&
               world_get_u32(f, &saved_ntiles, &hash) &&
@@ -366,12 +506,15 @@ static bool world_snapshot_read(const char *path, WorldSnapshot *snapshot) {
         pins[cell] = 1;
         pin_tiles[cell] = (uint8_t)tile;
     }
+    if (version == WORLD_PROJECT_VERSION && !project_read(f, snapshot, cells, saved_ntiles, &hash))
+        goto world_load_fail;
     if (!world_get_u64(f, &stored_hash, NULL) || stored_hash != hash ||
         fgetc(f) != EOF || ferror(f)) goto world_load_fail;
     bool close_ok = fclose(f) == 0;
     f = NULL;
     if (!close_ok) goto world_load_fail;
 
+    snapshot->version = version;
     snapshot->mode = mode;
     snapshot->w = w;
     snapshot->h = h;
@@ -388,6 +531,7 @@ static bool world_snapshot_read(const char *path, WorldSnapshot *snapshot) {
 world_load_fail:
     if (f) fclose(f);
     free(domains); free(pins); free(pin_tiles);
+    world_snapshot_free(snapshot);
     return false;
 }
 
@@ -403,13 +547,15 @@ static bool world_inspect_file(const char *path) {
     printf("{\"format\":\"WFC1\",\"version\":%u,\"mode\":\"%s\","
            "\"dimensions\":{\"w\":%u,\"h\":%u},\"tiles\":%u,"
            "\"seed\":%llu,\"bias\":%.3f,\"pins\":%u,\"decided\":%zu}\n",
-           WORLD_SAVE_VERSION, MODESPEC[snapshot.mode].name,
+           snapshot.version, MODESPEC[snapshot.mode].name,
            snapshot.w, snapshot.h, snapshot.ntiles,
            (unsigned long long)snapshot.seed, snapshot.bias_milli / 1000.0,
            snapshot.pin_count, decided);
     world_snapshot_free(&snapshot);
     return true;
 }
+
+static void studio_restore_derived(void);
 
 static bool world_load_file(const char *path) {
     WorldSnapshot snapshot = {0};
@@ -455,8 +601,30 @@ static bool world_load_file(const char *path) {
     for (size_t i = 0; i < snapshot.cells; i++) river_rank_[i] = -1;
     g_decided = (int)wfc_core_count_singletons(dom_, snapshot.cells);
     g_vx = g_vy = 0;
+    g_selection_x = g_selection_y = g_selection_end_x = g_selection_end_y = -1;
+    g_director_key_mask = 0;
+    g_director_duration = 8;
+    if (snapshot.version == WORLD_PROJECT_VERSION) {
+        g_theme = (int)snapshot.look.theme;
+        BIOMES = BIOMES_SEASONAL[g_theme >= 4 ? g_theme - 4 : 0];
+        studio_apply_look(snapshot.look.flags);
+        g_vx = (int)(snapshot.look.x * (unsigned)W_ + 999) / 1000;
+        g_vy = (int)(snapshot.look.y * (unsigned)H_ + 999) / 1000;
+        rs_ = snapshot.rng;
+        g_speed = (long)snapshot.speed;
+        speed_changed();
+        g_zen = g_pan = g_director = g_cycle = false;
+        g_director_duration = snapshot.duration;
+        g_director_key_mask = snapshot.key_mask;
+        memcpy(g_director_keys, snapshot.keys, sizeof g_director_keys);
+        for (uint32_t i = 0; i < snapshot.frame_count; i++) {
+            hist_bufs_[i] = snapshot.frames[i];
+            snapshot.frames[i] = NULL;
+        }
+        hist_len_ = g_replay_len = (int)snapshot.frame_count;
+    }
     full_repaint_ = true;
-    quality_record(quality_measure(false));
+    studio_restore_derived();
     world_snapshot_free(&snapshot);
     return true;
 }
@@ -485,6 +653,7 @@ static void fast_solve(void) {
     }
 }
 static bool undo_push(void) {
+    if (hist_pos_ >= 0) return false;
     if (!undo_[undo_pos_]) {
         undo_[undo_pos_] = malloc(sizeof(uint64_t) * (size_t)W_ * H_);
         if (!undo_[undo_pos_]) return false;
@@ -500,25 +669,68 @@ static bool undo_push(void) {
     memcpy(undo_[undo_pos_], dom_, sizeof(uint64_t) * (size_t)W_ * H_);
     memcpy(undo_pin_[undo_pos_], studio_pin_, (size_t)W_ * H_);
     memcpy(undo_tile_[undo_pos_], studio_tile_, (size_t)W_ * H_);
+    redo_len_ = 0;
     undo_pos_ = (undo_pos_ + 1) % UNDO_N;
     if (undo_len_ < UNDO_N) undo_len_++;
     return true;
 }
-static bool undo_pop(void) {
-    if (undo_len_ == 0) return false;
-    int previous = (undo_pos_ - 1 + UNDO_N) % UNDO_N;
-    if (!undo_[previous]) return false;
-    memcpy(dom_, undo_[previous], sizeof(uint64_t) * (size_t)W_ * H_);
-    if (undo_pin_[previous] && undo_tile_[previous]) {
-        memcpy(studio_pin_, undo_pin_[previous], (size_t)W_ * H_);
-        memcpy(studio_tile_, undo_tile_[previous], (size_t)W_ * H_);
-        studio_pin_count_ = 0;
-        for (int i = 0; i < W_ * H_; i++) studio_pin_count_ += studio_pin_[i] != 0;
+static void studio_restore_derived(void) {
+    size_t cells = (size_t)W_ * H_;
+    studio_pin_count_ = 0;
+    for (size_t i = 0; i < cells; i++) studio_pin_count_ += studio_pin_[i] != 0;
+    g_decided = (int)wfc_core_count_singletons(dom_, cells);
+    g_comp_ready = false;
+    if (g_decided == W_ * H_) {
+        if (mode_is(WFC_MODE_CIRCUIT) || mode_is(WFC_MODE_PIPES)) label_components();
+        if (mode_is(WFC_MODE_TERRAIN)) {
+            uint64_t rng = rs_;
+            rs_ = g_seed ^ UINT64_C(0xD1B54A32D192ED03);
+            rivers_clear();
+            carve_rivers();
+            g_river_show = n_river_;
+            rs_ = rng;
+        }
     }
-    undo_pos_ = previous;
-    undo_len_--;
     quality_record(quality_measure(false));
+    full_repaint_ = true;
+}
+
+static void undo_swap(int slot) {
+    size_t cells = (size_t)W_ * H_;
+    // Swap contents so other world slots retain their allocated grid pointers.
+    for (size_t i = 0; i < cells; i++) {
+        uint64_t domain = dom_[i];
+        uint8_t pin = studio_pin_[i], tile = studio_tile_[i];
+        dom_[i] = undo_[slot][i];
+        studio_pin_[i] = undo_pin_[slot][i];
+        studio_tile_[i] = undo_tile_[slot][i];
+        undo_[slot][i] = domain;
+        undo_pin_[slot][i] = pin;
+        undo_tile_[slot][i] = tile;
+    }
+    studio_restore_derived();
+}
+
+static bool undo_pop(void) {
+    if (!undo_len_ || hist_pos_ >= 0) return false;
+    undo_pos_ = (undo_pos_ - 1 + UNDO_N) % UNDO_N;
+    undo_swap(undo_pos_);
+    undo_len_--;
+    redo_len_++;
     return true;
+}
+
+static bool studio_redo(void) {
+    if (!redo_len_ || hist_pos_ >= 0) return false;
+    undo_swap(undo_pos_);
+    undo_pos_ = (undo_pos_ + 1) % UNDO_N;
+    undo_len_++;
+    redo_len_--;
+    return true;
+}
+
+static void undo_rollback(void) {
+    if (undo_pop()) redo_len_ = 0;
 }
 
 static uint64_t studio_neighbor_mask(int cx, int cy) {
@@ -550,7 +762,7 @@ static bool studio_unpin_cell(int cx, int cy) {
     studio_tile_[cell] = 0;
     if (studio_pin_count_ > 0) studio_pin_count_--;
     if (!propagate_from(cell)) {
-        (void)undo_pop();
+        undo_rollback();
         return false;
     }
     quality_record(quality_measure(false));
@@ -567,7 +779,7 @@ static bool studio_pin_cell(int cx, int cy) {
     int tile = pc64(domain) == 1 ? __builtin_ctzll(domain) : weighted_pick_at(domain, cell);
     dom_[cell] = 1ULL << tile;
     if (!propagate_from(cell)) {
-        (void)undo_pop();
+        undo_rollback();
         return false;
     }
     studio_pin_[cell] = 1;
@@ -579,7 +791,7 @@ static bool studio_pin_cell(int cx, int cy) {
 }
 
 static void studio_pin_hover(void) {
-    if (g_hover_x < 0 || g_hover_y < 0) {
+    if (g_hover_x < 0 || g_hover_y < 0 || g_hover_x >= W_ || g_hover_y >= H_) {
         set_note("hover a cell before pinning");
         return;
     }
@@ -626,11 +838,19 @@ static char mouse_buf[32];
 static int mouse_len = 0;
 
 static void handle_click(int btn, int px, int py) {
+    if (hist_pos_ >= 0) return;
+    if (g_workspace && !g_gfx &&
+        (px > g_studio_canvas_width || py > g_studio_canvas_height)) return;
     int cw = strcmp(mode_name(), "terrain") ? 4 : 2;
     int ch = strcmp(mode_name(), "terrain") ? 2 : 1;
     if (g_gfx) { cw = 16; ch = 16; } /* emit_frame_img renders 16 px/cell */
     int cx = (px - 1) / cw, cy = (py - 1) / ch;
     if (cx < 0 || cy < 0 || cx >= W_ || cy >= H_) return;
+    if (g_workspace && !g_gfx) {
+        cx = (cx + g_vx + W_) % W_;
+        cy = (cy + g_vy + H_) % H_;
+        g_hover_x = cx; g_hover_y = cy;
+    }
     int cell = IDX(cx, cy);
     static size_t snap_sz = 0;
     if (!snap_ || snap_sz != (size_t)W_ * H_) {
@@ -672,16 +892,16 @@ static void handle_click(int btn, int px, int py) {
 
     /* left-click: force collapse */
     if (pc64(dom_[cell]) <= 1) return;
-    if (!undo_push()) { set_note("undo unavailable"); return; }
     int tile = g_brush_enabled ? g_brush_tile : weighted_pick_at(dom_[cell], cell);
     if (tile < 0 || tile >= ntiles_ || !(dom_[cell] & (1ULL << tile))) {
         set_note("brush tile not allowed there");
         return;
     }
+    if (!undo_push()) { set_note("undo unavailable"); return; }
     dom_[cell] = 1ULL << tile;
     if (propagate_from(cell)) { set_note("seeded (%d,%d)", cx, cy); if (g_sound) { ensure_sfx(); play_sfx(SFX_BLIP); } }
     else {
-        undo_pop();
+        undo_rollback();
         set_note("collapse refused there");
     }
 }
@@ -715,9 +935,36 @@ static bool evolution_replay_pins(const uint8_t *pins, const uint8_t *pin_tiles)
     return true;
 }
 
+static int g_branch_depth;
+
+static void evolution_clear_maps(void) {
+    for (int i = 0; i < EVOLUTION_MAX; i++) {
+        free(g_evolution_maps[i]);
+        g_evolution_maps[i] = NULL;
+    }
+    g_evolution_cells = 0;
+}
+
+static void evolution_record_preview(int candidate, size_t cells) {
+    for (int y = 0; y < EVOLUTION_PREVIEW_H; y++)
+        for (int x = 0; x < EVOLUTION_PREVIEW_W; x++) {
+            RGB c = img_px(x * W_ / EVOLUTION_PREVIEW_W,
+                           y * H_ / EVOLUTION_PREVIEW_H, 4, 4, 8);
+            unsigned char *pixel = g_evolution_preview[candidate][y][x];
+            pixel[0] = c.r; pixel[1] = c.g; pixel[2] = c.b;
+        }
+    if (cells <= PROJECT_HISTORY_CELLS / EVOLUTION_MAX) {
+        uint64_t *map = malloc(cells * sizeof *map);
+        if (map) memcpy(map, dom_, cells * sizeof *map);
+        g_evolution_maps[candidate] = map;
+    }
+}
+
 static bool evolution_run(int requested) {
     if (W_ <= 0 || H_ <= 0 || !dom_ || g_nworlds != 1 || g_inf || g_thermo)
         return false;
+    hist_return_live();
+    if (!g_evolve_view) g_branch_depth = 0;
     if (requested < 2) requested = 2;
     if (requested > EVOLUTION_MAX) requested = EVOLUTION_MAX;
     size_t cells = (size_t)W_ * H_;
@@ -734,12 +981,17 @@ static bool evolution_run(int requested) {
     memcpy(base_dom, dom_, sizeof(uint64_t) * cells);
     memcpy(base_pin, studio_pin_, cells);
     memcpy(base_tile, studio_tile_, cells);
+    evolution_clear_maps();
+    g_evolution_cells = cells;
     g_evolution_n = requested;
-    uint64_t base_seed = g_seed;
+    g_evolution_selected = 0;
+    uint64_t base_seed = g_seed, base_rng = rs_;
+    g_evolution_parent = base_seed;
     bool found = false;
     QualityMetrics best_quality = {0};
+    double best_score = -1.0;
     for (int candidate = 0; candidate < requested; candidate++) {
-        uint64_t seed = evolution_seed(base_seed, candidate);
+        uint64_t seed = evolution_seed(base_seed, candidate + g_branch_depth * EVOLUTION_MAX);
         g_evolution_seeds[candidate] = seed;
         g_evolution_scores[candidate] = -1.0;
         bool solved = false;
@@ -758,16 +1010,15 @@ static bool evolution_run(int requested) {
         }
         if (!solved) continue;
         QualityMetrics quality = quality_measure(true);
-        g_evolution_scores[candidate] = quality.total;
-        bool better = !found || quality.total > best_quality.total + 1e-12 ||
-                      (fabs(quality.total - best_quality.total) <= 1e-12 &&
-                       quality.validity > best_quality.validity + 1e-12) ||
-                      (fabs(quality.total - best_quality.total) <= 1e-12 &&
-                       fabs(quality.validity - best_quality.validity) <= 1e-12 &&
-                       quality.boundary > best_quality.boundary);
+        double score = g_evolution_focus == 1 ? quality.topology :
+                       g_evolution_focus == 2 ? quality.diversity : quality.total;
+        g_evolution_scores[candidate] = score;
+        if (g_evolve_view || g_is_tty) evolution_record_preview(candidate, cells);
+        bool better = !found || score > best_score + 1e-12;
         if (better) {
             found = true;
             best_quality = quality;
+            best_score = score;
             memcpy(best_dom, dom_, sizeof(uint64_t) * cells);
             memcpy(best_pin, studio_pin_, cells);
             memcpy(best_tile, studio_tile_, cells);
@@ -775,6 +1026,7 @@ static bool evolution_run(int requested) {
     }
     if (!found) {
         g_seed = base_seed;
+        rs_ = base_rng;
         memcpy(dom_, base_dom, sizeof(uint64_t) * cells);
         memcpy(studio_pin_, base_pin, cells);
         memcpy(studio_tile_, base_tile, cells);
@@ -799,6 +1051,13 @@ static bool evolution_run(int requested) {
             g_evolution_scores[i] = g_evolution_scores[best];
             g_evolution_seeds[best] = seed;
             g_evolution_scores[best] = score;
+            uint64_t *map = g_evolution_maps[i];
+            g_evolution_maps[i] = g_evolution_maps[best];
+            g_evolution_maps[best] = map;
+            unsigned char preview[sizeof g_evolution_preview[i]];
+            memcpy(preview, g_evolution_preview[i], sizeof preview);
+            memcpy(g_evolution_preview[i], g_evolution_preview[best], sizeof preview);
+            memcpy(g_evolution_preview[best], preview, sizeof preview);
         }
     }
     g_evolution_winner_seed = g_evolution_seeds[0];
@@ -1061,7 +1320,12 @@ static void render_command_palette(void) {
  * Before this, ESC put the reader into the mouse state machine and any
  * cursor key left it stuck there until an unrelated 'M' or 32 more bytes
  * arrived — arrows jammed input entirely. */
-enum { KEY_ESC = 256, KEY_UP, KEY_DOWN, KEY_RIGHT, KEY_LEFT };
+enum {
+    KEY_ESC = 256, KEY_UP, KEY_DOWN, KEY_RIGHT, KEY_LEFT,
+    KEY_PAN_UP, KEY_PAN_DOWN, KEY_PAN_RIGHT, KEY_PAN_LEFT
+};
+
+#include "wfc_studio.h"
 
 static int pump_keys(bool tty) {
     if (!tty) return 0;
@@ -1085,19 +1349,24 @@ static int pump_keys(bool tty) {
         if (mouse_esc == 2) {
             if (c >= 0x40 && c <= 0x7E && c != 'M' && c != 'm') {
                 mouse_esc = 0;              /* final byte of some other CSI */
-                if (mouse_len != 0) continue;
+                mouse_buf[mouse_len] = 0;
+                bool shifted = !strcmp(mouse_buf, "1;2");
+                if (mouse_len != 0 && !shifted) continue;
                 if (c == 'A') key = KEY_UP;
                 else if (c == 'B') key = KEY_DOWN;
                 else if (c == 'C') key = KEY_RIGHT;
                 else if (c == 'D') key = KEY_LEFT;
                 else continue;
+                if (shifted) key += KEY_PAN_UP - KEY_UP;
                 c = 0;
                 goto dispatch;
             }
             if (c == 'M' || c == 'm') {
                 mouse_buf[mouse_len] = 0;
                 int btn = 0, mx = 0, my = 0;
-                if (sscanf(mouse_buf, "%d;%d;%d", &btn, &mx, &my) == 3 && c == 'M') {
+                if (!g_help && !g_palette && !g_picker && !g_observe && !g_evolve_view &&
+                    !g_session_browser && !g_director_editor && !g_checkpoint_input &&
+                    sscanf(mouse_buf, "%d;%d;%d", &btn, &mx, &my) == 3 && c == 'M') {
                     if (btn == 35 || btn == 34 + 32 - 2) { /* plain hover (no button) */ }
                     if ((btn & 32) && (btn & 3) == 0) {
                         /* left-drag paint */
@@ -1105,6 +1374,12 @@ static int pump_keys(bool tty) {
                     } else if ((btn & 32) && (btn & 3) == 2) {
                         handle_click(2, mx, my);
                     } else if (btn & 32) { /* hover readout */
+                        if (g_workspace && (mx > g_studio_canvas_width ||
+                                            my > g_studio_canvas_height)) {
+                            g_hover_k = g_hover_x = g_hover_y = -1;
+                            mouse_esc = 0;
+                            continue;
+                        }
                         int cw2 = strcmp(mode_name(), "terrain") ? 4 : 2;
                         int ch2 = strcmp(mode_name(), "terrain") ? 2 : 1;
                         if (g_gfx) { cw2 = 8; ch2 = 1; }
@@ -1129,7 +1404,7 @@ static int pump_keys(bool tty) {
                             }
                             g_hover_k = pc64(hd);
                         } else g_hover_k = -1;
-                    } else if (btn & 3)
+                    } else if ((btn & 3) != 3 && !(btn & 64))
                         handle_click(btn & 3, mx, my);
                 }
                 mouse_esc = 0;
@@ -1152,7 +1427,19 @@ static int pump_keys(bool tty) {
         }
         }
     dispatch:
-        (void)key;
+        if (g_checkpoint_input) {
+            studio_checkpoint_key(key, c);
+            continue;
+        }
+        if (g_director_editor) {
+            if (c == 'K' || key == KEY_ESC || c == 'q' || c == 3) {
+                director_stop_preview();
+                g_director_editor = false;
+                full_repaint_ = true;
+                if (c == 'q' || c == 3) req = 2;
+            } else director_editor_key(c);
+            continue;
+        }
         if (g_help) {
             g_help = false;
             fputs("\x1b[2J", stdout);
@@ -1258,6 +1545,7 @@ static int pump_keys(bool tty) {
                 if (n) {
                     int chosen = hits[g_picker_sel < n ? g_picker_sel : 0];
                     setup_mode(chosen);
+                    if (g_workspace) g_paused = false;
                     mode_recent_push(chosen);
                     g_seed = rnd();
                     apply_size();
@@ -1335,8 +1623,59 @@ static int pump_keys(bool tty) {
             } else if (c == 'q' || c == 3) {
                 g_evolve_view = false;
                 req = req == 1 ? 1 : 2;
-            }
+            } else evolution_key(key, c);
             continue;
+        }
+        if (c == 'V' && studio_available()) {
+            g_workspace = !g_workspace;
+            if (g_workspace && g_gfx) { g_gfx = 0; fb_reserve(1 << 20); }
+            full_repaint_ = true;
+            continue;
+        }
+        if (g_workspace) {
+            if (key >= KEY_PAN_UP && key <= KEY_PAN_LEFT) {
+                if (key == KEY_PAN_UP) g_vy = (g_vy + H_ - 1) % H_;
+                if (key == KEY_PAN_DOWN) g_vy = (g_vy + 1) % H_;
+                if (key == KEY_PAN_LEFT) g_vx = (g_vx + W_ - 1) % W_;
+                if (key == KEY_PAN_RIGHT) g_vx = (g_vx + 1) % W_;
+                g_hover_x = g_hover_y = -1;
+                full_repaint_ = true;
+                continue;
+            }
+            if (c == 'G') { studio_select_corner(); continue; }
+            if (c == 'J' || c == 'A' || c == 'M' || c == 'N') {
+                RegionEdit edit = c == 'A' ? REGION_PAINT : c == 'N' ? REGION_ROUTE : REGION_REGENERATE;
+                bool ok = c == 'M' ? studio_protect_region() : studio_region(edit);
+                set_note(ok ? "region updated" : "region unchanged: select corners on a solved world");
+                continue;
+            }
+            if (c == 'K' && studio_available() && hist_pos_ < 0) {
+                g_director_editor = true;
+                g_paused = true;
+                g_pan = g_zen = false;
+                continue;
+            }
+            if (c == 'C' && hist_pos_ < 0) {
+                g_checkpoint_input = true;
+                g_checkpoint_name[0] = 0;
+                set_note("checkpoint name: ");
+                continue;
+            }
+            if (c == 'S') {
+                set_note(world_save_file(g_project_path) ? "project saved: %s" : "project failed: %s",
+                         g_project_path);
+                continue;
+            }
+            if (c == 'O') {
+                const char *path = g_replay_path[0] ? g_replay_path : "world-replay.html";
+                set_note(export_replay(path) ? "replay saved: %s" : "replay failed: %s", path);
+                continue;
+            }
+            if (c == 'U') {
+                if (studio_redo()) { hist_push(); set_note("redid edit"); }
+                else set_note("nothing to redo");
+                continue;
+            }
         }
         if (key == KEY_LEFT || key == KEY_RIGHT) {
             if (g_nworlds > 1) {
@@ -1389,7 +1728,7 @@ static int pump_keys(bool tty) {
         }
         if (c == 'q' || c == 3) req = req == 1 ? 1 : 2;
         else if (c == ' ') { g_seed = rnd(); req = 1; }
-        else if (c == 'p') g_paused = !g_paused;
+        else if (c == 'p') { hist_return_live(); g_paused = !g_paused; }
         else if (c == 'g') {
             g_gif_on = !g_gif_on;
             set_note("gif recording %s", g_gif_on ? "ON" : "off");
@@ -1431,7 +1770,7 @@ static int pump_keys(bool tty) {
         else if (c == '.') {
             if (g_nworlds > 1) set_note("scrub: single-world only");
             else if (hist_fwd()) set_note("back to the future");
-            else if (g_paused) { g_paused = false; hist_pos_ = -1; set_note("live collapse"); }
+            else if (g_paused) { hist_return_live(); g_paused = false; set_note("live collapse"); }
         }
         else if (c == 'w' || c == 's' || c == 'd') { }
         else if (c == 'k') { g_crt = !g_crt; set_note("CRT %s", g_crt ? "on" : "off"); }
@@ -1448,7 +1787,7 @@ static int pump_keys(bool tty) {
             else set_note("load failed or incompatible save");
         }
         else if (c == 'u') {
-            if (undo_pop()) set_note("undid sculpt");
+            if (undo_pop()) { if (g_workspace) hist_push(); set_note("undid sculpt"); }
             else set_note("nothing to undo");
         }
         else if (c == 'o') {

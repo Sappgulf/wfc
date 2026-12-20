@@ -263,7 +263,7 @@ static void cfg_save(void) {
 }
 
 static bool studio_session_write_metadata(void) {
-    if (!g_session_enabled || !g_session_meta_path[0]) return true;
+    if (!g_session_enabled || !g_session_meta_path[0] || project_extension(g_world_path)) return true;
     char temp[WFC_ARTIFACT_TEMP_CAP];
     FILE *f = wfc_artifact_open(g_session_meta_path, temp, sizeof temp);
     if (!f) return false;
@@ -290,7 +290,7 @@ static bool studio_session_save(void) {
 
 static bool studio_session_load(void) {
     if (!world_load_file(g_world_path)) return false;
-    if (!g_session_enabled || !g_session_meta_path[0]) return true;
+    if (!g_session_enabled || !g_session_meta_path[0] || project_extension(g_world_path)) return true;
     FILE *f = fopen(g_session_meta_path, "r");
     if (!f) return true; /* the binary world is still a complete save */
     char line[128];
@@ -395,8 +395,9 @@ int main(int argc, char **argv) {
                 g_seed_set = true;
                 continue;
             }
-            if (len >= 4 && (!strcmp(argv[i] + len - 4, ".wfc") ||
-                             !strcmp(argv[i] + len - 4, ".bin"))) {
+            bool project = project_extension(argv[i]);
+            if (project || (len >= 4 && (!strcmp(argv[i] + len - 4, ".wfc") ||
+                                        !strcmp(argv[i] + len - 4, ".bin")))) {
                 if (!copy_path_arg(g_world_path, sizeof g_world_path, argv[i], "dropped snapshot"))
                     return 2;
                 int n = snprintf(g_session_meta_path, sizeof g_session_meta_path, "%s.meta", g_world_path);
@@ -406,6 +407,10 @@ int main(int argc, char **argv) {
                 }
                 g_session_enabled = true;
                 g_open_requested = true;
+                if (project) {
+                    g_workspace = true;
+                    memcpy(g_project_path, g_world_path, strlen(g_world_path) + 1);
+                }
                 session_dir_from_path(g_world_path);
                 continue;
             }
@@ -637,6 +642,19 @@ int main(int argc, char **argv) {
             if (!copy_path_arg(inspect_path, sizeof inspect_path, world, "--inspect-world"))
                 return 2;
         }
+        else if (!strcmp(argv[i], "--studio")) g_workspace = true;
+        else if (!strcmp(argv[i], "--project")) {
+            const char *path = NEXTV();
+            if (!copy_path_arg(g_project_path, sizeof g_project_path, path, "--project") ||
+                !project_extension(g_project_path)) {
+                fprintf(stderr, "--project requires a .wfcp destination\n");
+                return 2;
+            }
+            g_workspace = true;
+        }
+        else if (!strcmp(argv[i], "--replay")) {
+            if (!copy_path_arg(g_replay_path, sizeof g_replay_path, NEXTV(), "--replay")) return 2;
+        }
         else if (!strcmp(argv[i], "--gif")) {
             if (!copy_path_arg(g_gif_path, sizeof g_gif_path, NEXTV(), "--gif"))
                 return 2;
@@ -657,6 +675,9 @@ int main(int argc, char **argv) {
                    "  --speed N                        collapse steps/sec (default 1600)\n"
                    "  --save FILE.png|.bmp             auto-save map on completion\n"
                    "  --report FILE.json               quality + thermo + studio report\n"
+                   "  --studio                         open the editing workspace\n"
+                   "  --project FILE.wfcp             project save path (writes on headless runs)\n"
+                   "  --replay FILE.html               export a self-contained, scrub-able replay\n"
                    "  --world-file FILE                W/L interactive world snapshot path\n"
                    "  --session FILE                   W/L snapshot plus UI metadata sidecar\n"
                    "  --session-dir DIR               browse/save snapshots in DIR (current.wfc)\n"
@@ -817,6 +838,10 @@ int main(int argc, char **argv) {
     W_ = H_ = 0;
     apply_size();
 
+    if (g_workspace && (g_nworlds > 1 || g_inf)) {
+        fprintf(stderr, "--studio requires a single bounded world\n");
+        return 2;
+    }
     if (g_open_requested && !studio_session_load()) {
         fprintf(stderr, "failed to open dropped snapshot: %s\n", g_world_path);
         return 1;
@@ -830,10 +855,14 @@ int main(int argc, char **argv) {
     signal(SIGABRT, on_fatal);
     signal(SIGILL, on_fatal);
 
+    if (g_open_requested && tty && g_workspace) g_paused = true;
+    bool record_replay = g_replay_path[0] || g_workspace;
+
     /* headless solve */
     if (!tty) {
         long total = 0; int tries = 0, done = 0;
-        if (g_evolve_count) {
+        if (g_open_requested && g_decided == W_ * H_) done = 1;
+        else if (g_evolve_count) {
             if (!evolution_run(g_evolve_count)) {
                 fprintf(stderr, "evolution: no valid candidate\n");
                 return 1;
@@ -848,7 +877,8 @@ int main(int argc, char **argv) {
                 printf("%s%.3f", i ? "," : "", quality_clamp(g_evolution_scores[i]));
             putchar('\n');
         } else for (; tries < 10000 && !done; tries++) {
-            grid_reset(); frames_clear(); long s = 0;
+            if (!g_open_requested || tries > 0) grid_reset();
+            frames_clear(); long s = 0;
             long cap_every = W_ * H_ > 120 ? W_ * H_ / 120 : 1;
             if (g_thermo) {
                 /* thermal attempt: poll the THRML child until done/fail;
@@ -863,6 +893,8 @@ int main(int argc, char **argv) {
             }
             for (;;) {
                 int r = wfc_step(); s++;
+                if (record_replay && r == 0 && (s == 1 || s % (cap_every + 1) == 0))
+                    hist_push();
                 if (g_gif_on && s % cap_every == 0) capture_frame();
                 if (r == -1 && getenv("WFC_DEBUG"))
                     fprintf(stderr, "try %d: contradiction after %ld steps (%.1f%%)\n",
@@ -906,6 +938,7 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 5; k++) fprintf(stderr, " %d:%.0f%%", k, 100.0 * em[k] / (W_ * H_));
             fprintf(stderr, "\n");
         }
+        if (g_workspace) studio_restore_derived();
         QualityMetrics qm = quality_measure(true);
         quality_record(qm);
         QualityMetrics compare_q = {0};
@@ -926,6 +959,14 @@ int main(int argc, char **argv) {
             fprintf(stderr, "failed to write report %s: %s\n", g_report_path, strerror(errno));
             return 1;
         }
+        if (g_replay_path[0] && !export_replay(g_replay_path)) {
+            fprintf(stderr, "failed to write replay %s\n", g_replay_path);
+            return 1;
+        }
+        if (g_workspace && !g_open_requested && !world_save_file(g_project_path)) {
+            fprintf(stderr, "failed to write project %s\n", g_project_path);
+            return 1;
+        }
         printf("OK mode=%s %dx%d seed=%llu tries=%d steps=%ld%s%s%s%s%s%s%s%s\n",
                mode_name(), W_, H_, (unsigned long long)g_seed, tries, total,
                g_save_path[0] ? " saved=" : "", g_save_path[0] ? g_save_path : "",
@@ -944,7 +985,7 @@ int main(int argc, char **argv) {
     /* interactive */
     atexit(raw_off);
     raw_on();
-    g_gfx = gfx_supported() ? gfx_kind() : 0;
+    g_gfx = !g_workspace && gfx_supported() ? gfx_kind() : 0;
     if (g_force_gfx && !g_gfx) {
         fputs("\x1b[0m\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?25h\x1b[?1049l", stdout);
         fprintf(stderr, "warning: this terminal has no pixel protocol; using braille\n");
@@ -963,7 +1004,10 @@ inf_continue:
         if (!inf_cont) {
             attempts++;
             g_msdebt = 0;
-            grid_reset();
+            if (!g_open_requested || attempts > 1) {
+                undo_len_ = redo_len_ = undo_pos_ = 0;
+                grid_reset();
+            }
             g_inf_ax = W_ / 2;
             g_inf_ay = H_ / 2;
             if (g_twin) {
@@ -989,17 +1033,26 @@ inf_continue:
             int req = pump_keys(true);
             if (g_winch) {
                 g_winch = 0;
-                if (g_thermo) thermo_kill();
-                apply_size();
-                req = 1;
+                if (g_workspace) { term_viewport(); full_repaint_ = true; }
+                else {
+                    if (g_thermo) thermo_kill();
+                    apply_size();
+                    req = 1;
+                }
             }
             if (req == 2) g_stop = 1;
             if (g_stop) break;
             if (req == 1) break;
+            if (g_director_editor) { director_editor_draw(steps, attempts); msleep(40); continue; }
             if (g_help) { if (!g_gfx) render_help(); msleep(50); continue; }
             if (g_palette) { if (!g_gfx) render_command_palette(); msleep(50); continue; }
             if (g_session_browser) { if (!g_gfx) render_session_browser(); msleep(50); continue; }
-            if (g_picker) { if (!g_gfx) render_picker(); msleep(50); continue; }
+            if (g_picker) {
+                if (g_workspace && g_terminal_cols >= 88) render_frame(steps, attempts, 1.0);
+                else if (!g_gfx) render_picker();
+                msleep(50);
+                continue;
+            }
             if (g_observe) { if (!g_gfx) render_observatory(); msleep(80); continue; }
             if (g_evolve_view) { if (!g_gfx) render_evolution_lab(); msleep(80); continue; }
             if (g_sheet_opened && !g_gfx) { render_sheet(); msleep(500); continue; }
@@ -1075,6 +1128,14 @@ inf_continue:
             double dms = g_delay_ms * (finale ? 4.5 : (g_slowmo ? 4.0 : 1.0));
             if (steps % every == 0 || r == 1) draw_any(steps, attempts, 1.0);
             pace(dms);
+            if (r == 1 && g_workspace && !g_once) {
+                studio_restore_derived();
+                if (hist_len_ == 0 || memcmp(dom_, hist_bufs_[hist_len_ - 1],
+                                            sizeof *dom_ * (size_t)W_ * H_)) hist_push();
+                g_paused = true;
+                r = 0;
+                continue;
+            }
             if (r == 1) break;
         }
         if (getenv("WFC_DEBUG")) { FILE *df=fopen("/tmp/wfc_dbg.log","a"); if(df){fprintf(df,"[inner exit r=%d steps=%ld stop=%d once=%d]\n",r,steps,(int)g_stop,(int)g_once); fclose(df);} }
@@ -1218,5 +1279,6 @@ inf_continue:
     free(studio_pin_);
     free(studio_tile_);
     hist_clear();
+    evolution_clear_maps();
     return 0;
 }

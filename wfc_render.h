@@ -629,6 +629,7 @@ static void render_help(void) {
         "  wasd    hero walk (dungeon only)\n",
         "  n       zen: worlds morph    D     Director presentation",
         "  t       sculpt brush         arrows replay timeline",
+        "  V       studio workspace     K director timeline (studio)",
         "  q       quit",
         "",
         "  mouse: left-click force-collapse a cell,",
@@ -2131,6 +2132,14 @@ static void render_frame(long steps, int attempts, double pulse) {
         g_vy = (int)(H_ * 0.5 + H_ * 0.13 * cos(t * 0.11)) % H_;
     }
 
+    if (g_workspace && g_nworlds == 1 && !g_inf) {
+        int sidebar = g_terminal_cols >= 88 ? 32 : 0;
+        int fit_w = (g_terminal_cols - sidebar) / cw;
+        int fit_h = (g_terminal_rows - 4) / ch;
+        if (fit_w > 0 && vw > fit_w) vw = fit_w;
+        if (fit_h > 0 && vh > fit_h) vh = fit_h;
+    }
+
     /* dirty-cell state */
     size_t nsig = (size_t)W_ * H_ * 2;
     if (prev_sig_cap_ < nsig) {
@@ -2178,18 +2187,25 @@ static void render_frame(long steps, int attempts, double pulse) {
                 uint32_t sig = (uint32_t)(dv * 2654435761u >> 32)
                              ^ hash3((uint32_t)wxi, (uint32_t)wyi,
                                      epoch + (pq << 20) + (gq << 27));
+                bool outline = g_workspace && (studio_in_region(wxi, wyi) &&
+                    (wxi == g_selection_x || wxi == g_selection_end_x ||
+                     wyi == g_selection_y || wyi == g_selection_end_y));
+                if (outline) sig ^= UINT32_C(0xa52b853d);
                 size_t si = ((size_t)wyi * W_ + wxi) * 2 + sub;
                 if (!full_repaint_ && prev_sig_[si] == sig) continue;
                 prev_sig_[si] = sig;
                 char pos[24];
                 snprintf(pos, sizeof pos, "\x1b[%d;%dH", cy * ch + sub + 1, cx * cw + 1);
                 fb_puts(pos);
+                if (outline) fb_puts("\x1b[4m");
                 paint_cell(wxi, wyi, sub, pulse);
+                if (outline) fb_puts("\x1b[24m");
             }
         }
     }
     full_repaint_ = false;
     render_status(vh, ch);
+    if (g_workspace) studio_panel(vw, vh, cw, ch);
     frame_begin();
     fwrite(fb_, 1, fblen_, stdout);
     frame_end();

@@ -9,6 +9,84 @@ int wfc_program_main(int argc, char **argv);
 #include "../wfc.c"
 #undef main
 
+static void project_workflow(void) {
+    g_seed = 4242;
+    rs_ = g_seed;
+    setup_mode(find_mode("rail"));
+    W_ = 8; H_ = 6;
+    grid_alloc(W_, H_);
+    grid_reset();
+    hist_push();
+
+    // Start from an empty, valid yard so that the route must create track.
+    uint64_t empty[48];
+    for (int i = 0; i < 48; i++) dom_[i] = empty[i] = 1;
+    studio_restore_derived();
+    assert(studio_pin_cell(0, 0));
+    g_selection_x = 2; g_selection_y = 2;
+    g_selection_end_x = 5; g_selection_end_y = 2;
+    assert(studio_region(REGION_ROUTE));
+    assert(studio_pin_count_ == 5);
+    for (int x = 2; x <= 5; x++) {
+        int cell = IDX(x, 2), tile = __builtin_ctzll(dom_[cell]);
+        assert(studio_pin_[cell]);
+        assert(x == 2 || tiles_[tile].e[3] == 1);
+        assert(x == 5 || tiles_[tile].e[1] == 1);
+    }
+    for (int i = 0; i < 48; i++)
+        if (i < IDX(2, 2) || i > IDX(5, 2)) assert(dom_[i] == empty[i]);
+    uint64_t signature = world_state_hash();
+    assert(undo_pop() && studio_pin_count_ == 1);
+    assert(memcmp(dom_, empty, sizeof empty) == 0);
+    assert(studio_redo() && world_state_hash() == signature && studio_pin_count_ == 5);
+
+    assert(hist_back() && hist_back() && g_decided < W_ * H_);
+    assert(!studio_region(REGION_ROUTE));
+    while (hist_fwd()) {}
+    assert(world_state_hash() == signature);
+    assert(g_replay_pos == -1);
+
+    char dir[] = "/tmp/wfc-project-test-XXXXXX";
+    assert(mkdtemp(dir));
+    char path[160], replay[160], gif[160];
+    snprintf(path, sizeof path, "%s/rail.wfcp", dir);
+    snprintf(replay, sizeof replay, "%s/replay.html", dir);
+    snprintf(gif, sizeof gif, "%s/director.gif", dir);
+    g_theme = 3;
+    g_director_duration = 2;
+    g_director_key_mask = 3;
+    g_director_keys[0] = (DirectorKey){0, 0, 3, 0};
+    g_director_keys[1] = (DirectorKey){500, 500, 4, SHOT_WEATHER};
+    assert(world_save_file(path));
+    uint64_t rng = rs_;
+    assert(world_load_file(path));
+    assert(world_state_hash() == signature && studio_pin_count_ == 5 && rs_ == rng);
+    assert(g_theme == 3 && g_director_duration == 2 && g_director_key_mask == 3);
+    assert(g_director_keys[1].x == 500 && hist_len_ == 2);
+    assert(export_replay(replay));
+    assert(director_export(gif));
+    FILE *file = fopen(gif, "rb");
+    assert(file);
+    char header[6];
+    assert(fread(header, 1, sizeof header, file) == sizeof header);
+    assert(memcmp(header, "GIF89a", sizeof header) == 0);
+    // Header, global palette and loop extension precede the first frame.
+    assert(fseek(file, 13 + 768 + 19, SEEK_SET) == 0);
+    unsigned char delay[6];
+    assert(fread(delay, 1, sizeof delay, file) == sizeof delay);
+    assert(delay[0] == 0x21 && delay[1] == 0xf9 && delay[4] == 10 && delay[5] == 0);
+    assert(fclose(file) == 0);
+    file = fopen(path, "ab");
+    assert(file && fputc('x', file) != EOF && fclose(file) == 0);
+    assert(!world_load_file(path) && world_state_hash() == signature);
+
+    assert(evolution_run(4) && g_evolution_maps[0]);
+    assert(evolution_select_candidate(0) && studio_pin_count_ == 5);
+    evolution_clear_maps();
+    unlink(gif); unlink(replay); unlink(path);
+    assert(rmdir(dir) == 0);
+}
+
 int main(void) {
     g_seed = 7;
     g_seed_set = true;
@@ -197,12 +275,15 @@ int main(void) {
     assert(g_hx == 1 && g_hy == 2);
     assert(!g_sound);
 
+    project_workflow();
     click_bufs_invalidate();
     free_world_buffers();
     free(river_);
     free(river_rank_);
     free(comp_);
     free(comp_col_);
+    free(g_frames);
+    free(gif_kids);
     free(studio_pin_);
     free(studio_tile_);
     return 0;
