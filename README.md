@@ -14,8 +14,7 @@ The mode registry is authoritative. Run `./wfc --list-modes` for the current
 
 ## Atlas desktop workspace
 
-[Open WFC Atlas in your browser](https://sappgulf.github.io/wfc/) or
-[download the complete offline gallery](https://github.com/Sappgulf/wfc/releases/latest).
+[Download the complete offline gallery from Releases](https://github.com/Sappgulf/wfc/releases/latest).
 Unzip the download and open `atlas.html`. No install, account, or connection is
 required after the download. To build the native macOS window or browser file:
 
