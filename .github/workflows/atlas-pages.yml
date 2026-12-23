@@ -1,10 +1,8 @@
-name: Publish tested Atlas on Pages
+name: Manually mirror a tested Atlas release on Pages
 
 # Only the self-contained HTML from a published, versioned Atlas release goes
 # onto Pages. No repo contents, local state, or desktop binaries are served.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -21,7 +19,6 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'atlas-')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +27,7 @@ jobs:
       - name: Extract the verified release artifact
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          TAG: ${{ inputs.tag }}
         run: |
           set -eu
           [[ "$TAG" =~ ^atlas-[a-zA-Z0-9._-]+$ ]]
