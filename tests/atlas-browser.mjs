@@ -85,6 +85,11 @@ for (const [engine, width, height, touch] of [[chromium, 1280, 800, false], [web
     assert.match(await text("#status"), /Alternative/); await click("#alternate-back"); assert.equal(await text("#event-text"), original);
     await click("#rule-riverbank"); await click("#next-neighbor"); assert.match(await text("#event-text"), /Blue neighbor.*rules out.*gold/);
     await click("#history-back"); assert.deepEqual(await save(), route);
+    await click("#solve-rules"); await click("#next-event");
+    const originalCollapse = await text("#event-text");
+    await click("#alternate-run");
+    const alternateFrame = await text("#event-text"), alternateStep = await locator("#event-seek").inputValue();
+    assert.notEqual(alternateFrame, originalCollapse);
     await click('[data-tab="share"]');
     const small = await actionDownload("#share-html", "shared.html"), smallBytes = (await fs.stat(small)).size;
     const full = await actionDownload("#share-gallery", "gallery.html"), fullBytes = (await fs.stat(full)).size;
@@ -93,8 +98,13 @@ for (const [engine, width, height, touch] of [[chromium, 1280, 800, false], [web
       await page.goto(pathToFileURL(file).href); await locator("#save").waitFor();
       assert.deepEqual(await save(), route);
       assert.equal(await locator("#open-watch").isVisible(), gallery);
+      await click("#workspace"); await click('[data-tab="advanced-panel"]'); await click('[data-advanced="tiles"]');
+      assert.equal(await text("#event-text"), alternateFrame, "export changed the branched rule replay");
+      assert.equal(await locator("#event-seek").inputValue(), alternateStep, "export changed the rule playhead");
+      assert.equal(await locator("#alternate-back").isVisible(), true, "export lost the original solve");
+      await click("#alternate-back"); assert.equal(await text("#event-text"), originalCollapse);
       if (!gallery) {
-        await click("#workspace"); await click('[data-tab="map-panel"]'); await click('[data-tool="prefer"]');
+        await click('[data-tab="map-panel"]'); await click('[data-tool="prefer"]');
         if (touch) await canvas.tap(); else await canvas.click();
         const modified = await save(); assert.ok(Object.keys(modified.masks).length);
         await page.reload(); assert.deepEqual(await save(), route); // author's embedded state wins

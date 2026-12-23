@@ -16,7 +16,7 @@
   let simple = true, drawing = false, guidePan = false, offerExample = !embedded;
   let quickPreview = null;
   let benchmark = [], difference = null, branchParent = null;
-  let ruleResult = null, ruleStep = 0, renderPending = false;
+  let ruleResult = null, ruleSeed = project.seed, ruleStep = 0, renderPending = false;
   let sim = A.simulation(project.routes), simulator = null, sequence = null, recording = false;
   let audio = null, oscillator = null, gain = null;
   const routeColors = { rail: "#f5cf91", road: "#c4ad8d", water: "#86d6ef", circuit: "#c9a9f0" };
@@ -972,11 +972,19 @@
     redraw();
   }
 
+  function solveAlternative(step, tile) {
+    if (!Number.isInteger(step) || !Number.isInteger(tile)) return null;
+    const event = ruleResult?.events[step - 1];
+    if (event?.type !== "collapse" || !event.options.includes(tile) || event.selected === tile) return null;
+    return A.solvePack(pack, ruleSeed, ruleResult.size, { cell: event.cell, tile, prefix: ruleResult.events.slice(0, step - 1) });
+  }
   click("alternate-run", () => {
-    const event = ruleResult?.events[ruleStep - 1], tile = Number($("alternate-tile").value);
-    if (!event || originalRules || !event.options.includes(tile) || event.selected === tile) return;
-    originalRules = { result: ruleResult, step: ruleStep };
-    ruleResult = A.solvePack(pack, project.seed, ruleResult.size, { cell: event.cell, tile, prefix: ruleResult.events.slice(0, ruleStep - 1) });
+    if (originalRules) return;
+    const tile = Number($("alternate-tile").value), alternate = solveAlternative(ruleStep, tile);
+    if (!alternate) return;
+    const event = ruleResult.events[ruleStep - 1];
+    originalRules = { result: ruleResult, step: ruleStep, tile };
+    ruleResult = alternate;
     ruleStep = ruleResult.events.length; showEvent();
     status("Alternative: " + pack.tiles[tile].name + " at cell " + event.cell + (ruleResult.failure ? " · contradiction." : " · solved."));
   });
@@ -986,7 +994,8 @@
   });
   function solveRules() {
     originalRules = null;
-    ruleResult = A.solvePack(pack, project.seed);
+    ruleSeed = project.seed;
+    ruleResult = A.solvePack(pack, ruleSeed);
     ruleStep = 0;
     layers.add("pack"); $("layers").querySelector('[value="pack"]').checked = true;
     showEvent();
@@ -1267,7 +1276,8 @@
     workspace.setAttribute("aria-pressed", "false");
     const data = root.querySelector("#atlas-data");
     data.textContent = JSON.stringify({ project, view, layers: [...layers], tick: sim.tick,
-      ruleStep: ruleResult ? ruleStep : null })
+      ruleStep: ruleResult ? ruleStep : null, ruleSeed: ruleResult ? ruleSeed : null,
+      ruleBranch: ruleResult && originalRules ? { step: originalRules.step, tile: originalRules.tile } : null })
       .replace(/</g, "\\u003c");
     download(new Blob(["<!doctype html>\n" + root.outerHTML], { type: "text/html" }), "world-atlas.html");
     status((includeGallery ? "Full gallery HTML" : "Project-only HTML") + " is ready, with your map and replay.");
@@ -1430,8 +1440,14 @@
     $("layers").querySelectorAll("input").forEach(input => { input.checked = layers.has(input.value); });
   }
   if (Number.isInteger(embedded?.ruleStep)) {
-    ruleResult = A.solvePack(pack, project.seed);
-    ruleStep = Math.min(embedded.ruleStep, ruleResult.events.length);
+    ruleSeed = Number.isSafeInteger(embedded.ruleSeed) ? embedded.ruleSeed : project.seed;
+    ruleResult = A.solvePack(pack, ruleSeed);
+    const branch = embedded.ruleBranch, alternate = solveAlternative(branch?.step, branch?.tile);
+    if (alternate) {
+      originalRules = { result: ruleResult, step: branch.step, tile: branch.tile };
+      ruleResult = alternate;
+    }
+    ruleStep = clamp(embedded.ruleStep, 0, ruleResult.events.length);
     showEvent();
   }
   if (Number.isInteger(embedded?.tick) && embedded.tick > 0) {

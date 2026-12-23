@@ -50,8 +50,9 @@ your last file copy. “File copy requested” means you still need to finish th
 browser download or native save dialog. An exported map opens its embedded version first and offers
 **Recover my edits** if this device has a local draft. In **Publish**, choose
 project-only HTML to share the interactive map without the entire gallery, or
-include all gallery worlds. Both variants work offline. Hidden simulations
-pause by default; background running is opt-in.
+include all gallery worlds. Both variants work offline and preserve the rule
+replay's playhead and alternate decision, if one was chosen. Hidden
+simulations pause by default; background running is opt-in.
 
 To run the optional desktop Chromium and touch WebKit release journeys in
 disposable profiles, first build with `make atlas` and make Playwright and its
