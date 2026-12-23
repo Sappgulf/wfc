@@ -325,7 +325,23 @@ const AtlasLab = ((A, N, V) => {
     });
   }
 
-  return { merge, geography, candidates, scenario, pipeline, defaultRecipe, benchmark };
+  // A small authored crossing, solved by the same routing, flood and timetable engines as the studio.
+  function lastTrain(seed, choice = null) {
+    let world = A.newProject(seed);
+    const west = { x: 5, y: 12 }, east = { x: 19, y: 12 };
+    for (let y = 5; y <= 19; y++) for (let x = 3; x <= 21; x++)
+      world.masks[A.key(x, y)] = { tile: 2 };
+    for (const x of [11, 12]) world = N.disruption(world, "flood", { x, y: 12 }, 1).project;
+    const points = choice === "detour" ? [west, { x: 12, y: 17 }, east] : [west, east];
+    const route = choice && A.planRoute(world, points, { kind: "rail", level: choice === "bridge" ? "bridge" : "surface" });
+    const wet = route?.ok ? route.path.filter(p => A.cellAt(world, p.x, p.y).ground === 0).length : 0;
+    if (route?.ok && wet <= 4) world.routes.push({ id: "last-train", kind: "rail", level: choice === "bridge" ? "bridge" : "surface", path: route.path, points, cost: route.cost });
+    const service = { route: 0, start: 0, interval: 21, priority: 1, capacity: 40 };
+    const schedule = N.timetable(world.routes, [service], 21);
+    return { world, stations: [west, east], wet, schedule, passengers: schedule.capacity };
+  }
+
+  return { lastTrain, merge, geography, candidates, scenario, pipeline, defaultRecipe, benchmark };
 })(typeof module === "object" ? require("./engine.js") : Atlas,
   typeof module === "object" ? require("./network.js") : AtlasNetwork,
   typeof module === "object" ? require("./volume.js") : AtlasVolume);

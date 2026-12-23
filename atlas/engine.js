@@ -399,18 +399,28 @@ const Atlas = (() => {
     return { ...tile, pixels, name: tile.name + " rotated", edges: [tile.edges.at(-1), ...tile.edges.slice(0, -1)] };
   }
 
-  function solvePack(pack, seed, size = 12) {
+  function solvePack(pack, seed, size = 12, branch = null) {
     validatePack(pack);
     if (!Number.isInteger(size) || size < 2 || size > 32) throw new Error("Choose a 2–32 cell grid.");
     const steps = pack.grid === "hex" ? HEX : SQUARE;
     const adj = pack.adjacency || pack.tiles.map(tile => steps.map((_, d) =>
       pack.tiles.flatMap((other, i) => tile.edges[d] ===
         other.edges[(d + steps.length / 2) % steps.length] ? [i] : [])));
+    if (branch && (!Number.isInteger(branch.cell) || branch.cell < 0 || branch.cell >= size * size ||
+        !Number.isInteger(branch.tile) || !pack.tiles[branch.tile] || !Array.isArray(branch.prefix)))
+      throw new Error("Invalid alternate decision.");
     const all = pack.tiles.map((_, i) => i);
     for (let attempt = 0; attempt < 12; attempt++) {
       const domains = Array.from({ length: size * size }, () => all.slice());
       const events = [];
       let failure = null;
+      // Replay only the decisions that precede the fork, then pin the explicit alternative.
+      if (branch) {
+        for (const e of branch.prefix) if (e.type === "collapse") domains[e.cell] = [e.selected];
+        domains[branch.cell] = [branch.tile];
+        events.push(...branch.prefix, { type: "collapse", cell: branch.cell, selected: branch.tile,
+          options: [branch.tile], alternate: true });
+      }
       const queue = Array.from(domains.keys());
       let iteration = 0;
       while (!failure) {
@@ -426,10 +436,11 @@ const Atlas = (() => {
               failure = { cell: next, source: cell, direction: d, removed: domains[next] };
               return;
             }
+            const removed = domains[next].filter(t => !allowed.has(t));
             domains[next] = options;
             queue.push(next);
             if (events.length < 4096)
-              events.push({ type: "propagate", cell: next, source: cell, options });
+              events.push({ type: "propagate", cell: next, source: cell, options, removed, direction: d });
           });
         }
         if (failure) break;
@@ -448,7 +459,7 @@ const Atlas = (() => {
         if (events.length < 4096) events.push({ type: "collapse", cell: chosen, options, selected });
         queue.push(chosen);
       }
-      if (attempt === 11) return { size, domains, events, failure };
+      if (branch || attempt === 11) return { size, domains, events, failure };
     }
   }
 

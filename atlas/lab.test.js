@@ -181,3 +181,27 @@ test("invalid saved edges, unsupported geometry and malformed image patterns fai
   const a = A.hash(1, 2, 3), b = A.hash(4294967297, 2, 3);
   assert.notEqual(a, b);
 });
+
+test("last train is a genuine deadline and flood, and uses the current seed", () => {
+  for (const seed of [0, 4242, 27183, 999999]) {
+    const closed = L.lastTrain(seed), detour = L.lastTrain(seed, "detour"), bridge = L.lastTrain(seed, "bridge");
+    assert.equal(closed.world.seed, seed);
+    assert.equal(closed.passengers, 0);
+    assert.equal(bridge.wet, 4);
+    assert.equal(bridge.passengers, 40);
+    assert.equal(bridge.schedule.trips[0].arrival, 14);
+    assert.equal(detour.wet, 0);
+    assert.equal(detour.passengers, 0);
+    assert.equal(detour.schedule.missed, 1);
+    A.validateProject(bridge.world); A.validateProject(detour.world);
+  }
+});
+
+test("a decision fork preserves the earlier choices and the original solver result", () => {
+  const pack = A.defaultPack("hex"), base = A.solvePack(pack, 27183, 6);
+  const hash = JSON.stringify(base), e = base.events[6], tile = e.options.find(t => t !== e.selected);
+  const fork = A.solvePack(pack, 27183, 6, { prefix: base.events.slice(0, 6), cell: e.cell, tile });
+  assert.equal(fork.failure, null); assert.deepEqual(fork.domains[e.cell], [tile]);
+  assert.equal(JSON.stringify(base), hash);
+  for (const event of base.events.slice(0,6)) assert.deepEqual(fork.domains[event.cell], [event.selected]);
+});

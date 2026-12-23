@@ -33,22 +33,103 @@
     return A.copy(content);
   };
 
+  // Document history is recorded at the end of edits, not on hover, animation or individual brush pixels.
+  const draftKey = "wfc.atlas.draft.v1:" + location.pathname;
+  let currentText = JSON.stringify(project), undoSteps = [], redoSteps = [], draftPresent = false;
+  let fileBaseline = embedded ? currentText : null;
+  let fileKind = embedded ? "Shared copy" : "Project file";
+  function showDraft(localState) {
+    const fileState = currentText === fileBaseline ? fileKind + " · no newer edits" :
+      fileBaseline ? "Edits not in last file copy" : "No project file copy this session";
+    $("draft-status").textContent = localState + " · " + fileState;
+  }
+  let pendingWorld = null, activeBrief = null, originalRules = null, offeredDraft = null;
+  const editActions = new Set(("guide-primary guide-secondary guide-example commit-route clear-points generate grid density lock-chunk settle " +
+    "tile-update tile-add tile-rotate tile-remove pack-open learn rule-riverbank duration keyframe branch-add open lab-solve lab-forget lab-hierarchy " +
+    "lab-geography lab-service-add lab-keep-event lab-scenario lab-recipe lab-recipe-load lab-stage-add lab-pipeline lab-merge").split(" "));
+  function controls() {
+    $("history-back").disabled = !undoSteps.length;
+    $("history-forward").disabled = !redoSteps.length;
+  }
+  function pushStep(stack, value) {
+    stack.push(value);
+    let length = stack.reduce((n, text) => n + text.length, 0);
+    while (stack.length > 24 || (stack.length > 1 && length > 6_000_000)) length -= stack.shift().length;
+  }
+  function persist() {
+    try {
+      localStorage.setItem(draftKey, currentText); draftPresent = true;
+      showDraft("Draft saved on this device");
+    } catch {
+      showDraft("Draft not backed up · save a project file");
+    }
+    controls();
+  }
+  function checkpoint() {
+    if (activeBrief) return;
+    const text = JSON.stringify(project);
+    if (text === currentText) return;
+    pushStep(undoSteps, currentText); currentText = text; redoSteps = []; persist();
+  }
+  function historyStep(back) {
+    const from = back ? undoSteps : redoSteps, to = back ? redoSteps : undoSteps;
+    if (!from.length || activeBrief) return;
+    pushStep(to, currentText);
+    currentText = from.pop(); replaceProject(JSON.parse(currentText)); persist();
+    status(back ? "Undid the last edit." : "Redid the edit.");
+  }
+  click("restore-draft", () => {
+    if (!offeredDraft) return;
+    replaceProject(offeredDraft); offeredDraft = null; $("restore-draft").hidden = true;
+    checkpoint(); status("Recovered your edits. Undo returns to the shared version.");
+  });
+  click("history-back", () => historyStep(true));
+  click("history-forward", () => historyStep(false));
+  document.addEventListener("keydown", event => {
+    if (document.body.dataset.view !== "edit" || event.target.closest?.("input,select,textarea,[contenteditable]") ||
+        !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+    event.preventDefault(); historyStep(!event.shiftKey);
+  });
+  function startWorld(source) {
+    const next = A.newProject(Number(source.seed)); next.source = A.validateSource(source);
+    Object.assign(view, { x: source.width / 2, y: source.height / 2, zoom: 1 });
+    replaceProject(next); offerExample = true; refreshGuide();
+    layers.add("source"); $("layers").querySelector('[value="source"]').checked = true;
+    pendingWorld = null; $("switch-world").hidden = true;
+    checkpoint(); status("Editing " + source.mode + " · seed " + source.seed + " · original cells shown as a reference.");
+  }
+  document.addEventListener("atlas:watch-edit", e => {
+    const source = e.detail;
+    if (!source || activeBrief || (project.source?.mode === source.mode && project.source?.seed === source.seed)) return;
+    if (!embedded && !draftPresent && currentText === JSON.stringify(A.newProject())) return startWorld(source);
+    pendingWorld = source;
+    $("switch-title").textContent = "Start a map from " + source.mode + " · seed " + source.seed + "?";
+    $("switch-world").hidden = false;
+    if (!simple) $("workspace").click();
+  });
+  click("switch-confirm", () => { if (pendingWorld) startWorld(pendingWorld); });
+  click("switch-dismiss", () => { pendingWorld = null; $("switch-world").hidden = true; });
+
   function button(label, action, title) {
     const element = document.createElement("button");
     element.textContent = label;
     if (title) element.title = title;
-    element.addEventListener("click", () => safely(action));
+    element.addEventListener("click", () => safely(action, true));
     return element;
   }
 
-  function safely(action) {
+  function safely(action, track = false) {
     try {
       const result = action();
-      if (result?.catch) result.catch(error => status(error.message));
+      if (result?.then) result.then(() => { if (track) checkpoint(); }, error => status(error.message));
+      else if (track) checkpoint();
     } catch (error) { status(error.message); }
   }
 
-  function on(id, event, action) { $(id).addEventListener(event, e => safely(() => action(e))); }
+  function on(id, event, action) {
+    $(id).addEventListener(event, e => safely(() => action(e), editActions.has(id) ||
+      (id === "canvas" && (event === "pointerup" || (event === "keydown" && e.key === "Enter")))));
+  }
   function click(id, action) { on(id, "click", action); }
 
   function download(blob, name) {
@@ -269,8 +350,9 @@
     if (current) for (const cell of [current.cell, current.source]) {
       if (!Number.isInteger(cell)) continue;
       const [x, y] = map.point(sx + cell % size, sy + Math.floor(cell / size));
-      g.strokeStyle = ruleResult.failure && ruleStep === ruleResult.events.length ? "#ff9879" : "#f0df97";
-      g.lineWidth = 2; shape(g, x, y, map.scale * .92, map.hex); g.stroke();
+      g.strokeStyle = ruleResult.failure && ruleStep === ruleResult.events.length ? "#ff9879" : cell === current.source ? "#8bddff" : "#f0df97";
+      g.lineWidth = cell === current.source ? 2 : 3; shape(g, x, y, map.scale * .92, map.hex); g.stroke();
+      if (cell === current.source) { g.fillStyle = "#8bddff"; g.fillRect(x - 2, y - 2, 4, 4); }
     }
   }
 
@@ -289,7 +371,7 @@
   }
 
   function redraw() {
-    if (renderPending) return;
+    if (renderPending || document.hidden || document.body.dataset.view !== "edit") return;
     renderPending = true;
     requestAnimationFrame(() => {
       renderPending = false;
@@ -363,7 +445,7 @@
     offerExample = false;
     document.body.dataset.workspace = simple ? "simple" : "all";
     $("workspace").setAttribute("aria-pressed", String(!simple));
-    $("workspace").textContent = simple ? "All tools" : "Simple view";
+    $("workspace").textContent = simple ? "Studio tools" : "Guided map";
     if (simple) {
       drawing = project.waypoints.length > 0 || project.routes.length === 0;
       previewGuide();
@@ -398,7 +480,7 @@
   });
   click("guide-example", () => {
     if (!offerExample || project.routes.length || project.waypoints.length) return;
-    const example = A.newProject();
+    const example = A.copy(project);
     const route = A.previewTrainRoute(example, [{ x: 5, y: 12 }, { x: 19, y: 12 }]);
     if (!route.ok) throw new Error("The example route could not be created.");
     const { kind, level, path, points, cost } = route;
@@ -406,6 +488,39 @@
     Object.assign(view, { x: 12, y: 12, zoom: 1 });
     replaceProject(example);
     toggleSimulation();
+  });
+
+  function showBrief(choice) {
+    const run = AtlasLab.lastTrain(activeBrief.original.seed, choice);
+    activeBrief.run = run;
+    replaceProject(run.world);
+    labOverlay = { player: run.stations[0], exit: run.stations[1] };
+    Object.assign(view, { x: 12, y: 12, zoom: 1.3 }); redraw();
+    $("brief-result").textContent = !choice ? "The river cut the line. Two stations are marked. Pick a repair or try dispatching now." :
+      (choice === "bridge" ? run.wet + " of 4 bridge cells used" : "Dry detour, no bridge used") +
+      " · " + run.world.routes[0].path.length + " cells to the other town. Dispatch to test the deadline.";
+  }
+  click("brief-start", () => {
+    if (activeBrief) return;
+    activeBrief = { original: A.copy(project), view: { ...view }, wasExample: offerExample };
+    document.body.dataset.brief = "true"; $("brief-actions").hidden = false; $("brief-start").hidden = true;
+    showBrief(null);
+  });
+  click("brief-bridge", () => showBrief("bridge"));
+  click("brief-detour", () => showBrief("detour"));
+  click("brief-dispatch", () => {
+    const { passengers, world, schedule } = activeBrief.run;
+    $("brief-result").textContent = passengers ? passengers + " of 40 passengers got home at tick " + schedule.trips[0].arrival +
+      ", before tick 21." : world.routes.length ? "0 of 40 made the deadline: the " + world.routes[0].path.length +
+      "-cell detour is too long. Try the bridge." : "0 of 40 delivered: the flood left no connected line.";
+  });
+  click("brief-leave", () => {
+    if (!activeBrief) return;
+    const { original, view: savedView, wasExample } = activeBrief;
+    activeBrief = null; delete document.body.dataset.brief;
+    replaceProject(original); Object.assign(view, savedView); offerExample = wasExample; refreshGuide(); redraw();
+    $("brief-result").textContent = ""; $("brief-actions").hidden = true; $("brief-start").hidden = false;
+    $("brief").open = false; status("Back in your map; the practice flood did not change it.");
   });
 
   function refreshRoutes() {
@@ -526,7 +641,7 @@
 
   function setZoom(zoom) { view.zoom = clamp(zoom, .17, 5); redraw(); }
   on("canvas", "pointerdown", e => {
-    if (recording || sequence || (e.button !== 0 && e.button !== 1)) return;
+    if (activeBrief || recording || sequence || (e.button !== 0 && e.button !== 1)) return;
     canvas.setPointerCapture(e.pointerId);
     const mode = simple ? (guidePan || !drawing ? "pan" : "station") : tool;
     pointer = { point: mapPosition(e), x: e.clientX, y: e.clientY,
@@ -579,6 +694,7 @@
     e.preventDefault(); setZoom(view.zoom * Math.exp(-e.deltaY / 650));
   }, { passive: false });
   on("canvas", "keydown", e => {
+    if (activeBrief) return;
     const keys = { ArrowLeft: [-1, 0], ArrowUp: [0, -1], ArrowRight: [1, 0], ArrowDown: [0, 1] };
     if (keys[e.key]) {
       e.preventDefault();
@@ -691,6 +807,13 @@
       refreshGuide();
     }
   }
+  function suspendInactive() {
+    if (!document.hidden && document.body.dataset.view === "edit") { redraw(); return; }
+    if (!$("background-sim").checked && simulator) stopSimulation();
+    if (sequence && !recording) stopSequence();
+  }
+  document.addEventListener("atlas:view", suspendInactive);
+  document.addEventListener("visibilitychange", suspendInactive);
   click("play", toggleSimulation);
   click("step", () => { stopSimulation(); advanceSimulation(); });
   on("sim-seek", "input", () => {
@@ -753,8 +876,8 @@
     pack = A.validatePack(next);
     project.pack = A.copy(pack);
     selectedTile = Math.min(selectedTile, pack.tiles.length - 1);
-    ruleResult = null;
-    syncPack(); redraw();
+    ruleResult = null; originalRules = null; ruleStep = 0;
+    syncPack(); showEvent(); redraw();
   }
   function tileForm() {
     const name = $("tile-name").value.trim();
@@ -833,11 +956,36 @@
           " from " + event.options.map(i => pack.tiles[i].name).join(", ") + "." :
         "Cell " + event.source + " reduced cell " + event.cell + " to " + event.options.length + " options.";
     } else $("event-text").textContent = ruleResult ? "Start: every cell contains all tile options." : "";
+    if (event?.type === "propagate" && !(ruleResult.failure && ruleStep === end)) {
+      const names = ids => ids.map(i => pack.tiles[i].name).join(", ");
+      $("event-text").textContent = "Blue neighbor (" + (event.source % ruleResult.size) + ", " +
+        Math.floor(event.source / ruleResult.size) + ") rules out " + names(event.removed) +
+        " at the gold cell: their touching edges cannot connect. Still possible: " + names(event.options) + ".";
+    }
+    const alternatives = event?.type === "collapse" && !originalRules ? event.options.filter(t => t !== event.selected) : [];
+    $("alternate-tools").hidden = !alternatives.length && !originalRules;
+    $("alternate-tile").replaceChildren(...alternatives.map(i => option(pack.tiles[i].name, i)));
+    $("alternate-run").disabled = !alternatives.length;
+    $("alternate-back").hidden = !originalRules;
     setEnabled("next-event", ruleStep < end);
+    setEnabled("next-neighbor", !!ruleResult?.events.slice(ruleStep).some(e => e.type === "propagate"));
     redraw();
   }
 
+  click("alternate-run", () => {
+    const event = ruleResult?.events[ruleStep - 1], tile = Number($("alternate-tile").value);
+    if (!event || originalRules || !event.options.includes(tile) || event.selected === tile) return;
+    originalRules = { result: ruleResult, step: ruleStep };
+    ruleResult = A.solvePack(pack, project.seed, ruleResult.size, { cell: event.cell, tile, prefix: ruleResult.events.slice(0, ruleStep - 1) });
+    ruleStep = ruleResult.events.length; showEvent();
+    status("Alternative: " + pack.tiles[tile].name + " at cell " + event.cell + (ruleResult.failure ? " · contradiction." : " · solved."));
+  });
+  click("alternate-back", () => {
+    if (!originalRules) return;
+    ruleResult = originalRules.result; ruleStep = originalRules.step; originalRules = null; showEvent();
+  });
   function solveRules() {
+    originalRules = null;
     ruleResult = A.solvePack(pack, project.seed);
     ruleStep = 0;
     layers.add("pack"); $("layers").querySelector('[value="pack"]').checked = true;
@@ -845,6 +993,20 @@
     status(ruleResult.failure ? "The sample found a contradiction. Scrub to the end to inspect it." :
       "Rules sample ready · " + ruleResult.events.length + " collapse and propagation events.");
   }
+  click("rule-riverbank", () => {
+    const sides = project.grid === "hex" ? 6 : 4;
+    const tile = (name, color, edges) => ({ name, color, edges, weight: 1 });
+    const land = Array(sides).fill("land"), river = Array(sides).fill("water");
+    const banks = Array.from({ length: sides }, (_, i) =>
+      tile("Bank " + (i + 1), "#cdad75", land.map((edge, j) => j === i ? "water" : edge)));
+    replacePack({ version: 1, grid: project.grid, tiles: [tile("Grass", "#5f946d", land), tile("River", "#387eb3", river), ...banks] });
+    solveRules();
+    status("Riverbank rules loaded. Follow a blue neighbor to see why an edge fits. Undo restores your pack.");
+  });
+  click("next-neighbor", () => {
+    const next = ruleResult?.events.findIndex((e, i) => i >= ruleStep && e.type === "propagate") ?? -1;
+    if (next >= 0) { ruleStep = next + 1; showEvent(); }
+  });
   click("solve-rules", solveRules);
   click("next-event", () => { if (ruleResult) { ruleStep++; showEvent(); } });
   on("event-seek", "input", () => { ruleStep = Number($("event-seek").value); showEvent(); });
@@ -1046,7 +1208,7 @@
     const next = A.validateProject(value);
     const rules = next.pack ? A.validatePack(next.pack) : A.defaultPack(next.grid);
     if (next !== project) offerExample = false;
-    project = next; pack = rules;
+    project = next; pack = rules; originalRules = null;
     drawing = project.waypoints.length > 0 || project.routes.length === 0;
     guidePan = false;
     quickPreview = null;
@@ -1060,7 +1222,11 @@
   }
 
   click("open-project", () => $("open").click());
-  click("save", () => { jsonFile(project, "world.atlas"); status("Project ready to save."); });
+  click("save", () => {
+    jsonFile(project, "world.atlas"); fileBaseline = JSON.stringify(project);
+    fileKind = "File copy requested"; showDraft(draftPresent ? "Local draft" : "Current map");
+    status("Project file requested. Finish saving it in your browser or save dialog.");
+  });
   on("open", "change", async e => {
     const file = e.target.files[0];
     if (!file) return;
@@ -1077,26 +1243,37 @@
       status("Imported " + value.mode + " as a terminal reference layer.");
     } else {
       branchParent = null;
-      replaceProject(value);
+      replaceProject(value); fileBaseline = JSON.stringify(project); fileKind = "Opened file";
       status("Opened " + file.name + ".");
     }
     e.target.value = "";
   });
   click("fork", () => jsonFile({ ...projectSnapshot(), branches: [] }, "world-fork.atlas"));
 
-  click("share-html", () => {
+  function exportHtml(includeGallery) {
     const root = document.documentElement.cloneNode(true);
     root.querySelector("body").dataset.workspace = "simple";
+    const body = root.querySelector("body");
+    body.dataset.view = "edit"; delete body.dataset.recovered; delete body.dataset.brief;
+    root.querySelector("#restore-draft").hidden = true;
+    root.querySelector("#switch-world").hidden = true;
+    root.querySelector("#brief-actions").hidden = true;
+    root.querySelector("#brief").open = false;
+    root.querySelector("#draft-status").textContent = "";
+    root.querySelector("#scene-list").replaceChildren(); // thumbnails are already in the optional catalog
+    if (!includeGallery) root.querySelector("#world-catalog").textContent = "[]";
     const workspace = root.querySelector("#workspace");
-    workspace.textContent = "All tools";
+    workspace.textContent = "Studio tools";
     workspace.setAttribute("aria-pressed", "false");
     const data = root.querySelector("#atlas-data");
     data.textContent = JSON.stringify({ project, view, layers: [...layers], tick: sim.tick,
       ruleStep: ruleResult ? ruleStep : null })
       .replace(/</g, "\\u003c");
     download(new Blob(["<!doctype html>\n" + root.outerHTML], { type: "text/html" }), "world-atlas.html");
-    status("Interactive HTML is ready. It includes the project and current replay position.");
-  });
+    status((includeGallery ? "Full gallery HTML" : "Project-only HTML") + " is ready, with your map and replay.");
+  }
+  click("share-html", () => exportHtml(false));
+  click("share-gallery", () => exportHtml(true));
 
   function thumb(seed, at, g, x, y, size, world = project) {
     const draft = { ...world, seed }, unit = size / A.SIZE;
@@ -1199,14 +1376,26 @@
   });
 
   function tab(name) {
+    document.body.dataset.panel = name;
     $("tabs").querySelectorAll("[data-tab]").forEach(b => {
       $(b.dataset.tab).hidden = b.dataset.tab !== name;
       b.setAttribute("aria-pressed", String(b.dataset.tab === name));
     });
+    $("advanced-tabs").querySelectorAll("[data-advanced]").forEach(b => {
+      const selected = name === "advanced-panel" && b.dataset.advanced === advancedPanel;
+      $(b.dataset.advanced).hidden = !selected;
+      b.setAttribute("aria-pressed", String(selected));
+    });
+    if (name === "route") {
+      tool = "waypoint"; canvas.dataset.pan = "false";
+      $("tools").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === tool)));
+    }
+    redraw();
   }
-  on("tabs", "click", e => {
-    const target = e.target.closest("[data-tab]");
-    if (target) tab(target.dataset.tab);
+  let advancedPanel = "tiles";
+  on("tabs", "click", e => { const t = e.target.closest("[data-tab]"); if (t) tab(t.dataset.tab); });
+  on("advanced-tabs", "click", e => {
+    const t = e.target.closest("[data-advanced]"); if (t) { advancedPanel = t.dataset.advanced; tab("advanced-panel"); }
   });
   $("pin-tile").replaceChildren(...A.TERRAIN.map((tile, i) => option(tile, i)));
   new ResizeObserver(redraw).observe(canvas);
@@ -1219,6 +1408,20 @@
     archive: (files, name) => download(zip(Object.entries(files).map(([path, contents]) =>
       [path, new TextEncoder().encode(contents)])), name)
   });
+  // Reopen the visitor's own local working copy. Shared exports always open their embedded state first.
+  let recovered = null;
+  try {
+    const text = localStorage.getItem(draftKey);
+    if (text && embedded && text !== currentText) {
+      offeredDraft = A.validateProject(JSON.parse(text)); $("restore-draft").hidden = false;
+    } else if (text && !embedded) recovered = A.validateProject(JSON.parse(text));
+  } catch { /* file URLs/private modes may not provide storage; manual save still works */ }
+  if (recovered) {
+    project = recovered; currentText = JSON.stringify(project); draftPresent = true;
+    document.body.dataset.recovered = "true"; showDraft("Recovered your local draft");
+  }
+  if (!recovered) showDraft(embedded ? "Embedded map" : "New map");
+  controls();
   replaceProject(project);
   if (embedded?.view && Number.isFinite(embedded.view.x) && Number.isFinite(embedded.view.y) &&
       Number.isFinite(embedded.view.zoom)) Object.assign(view, embedded.view);

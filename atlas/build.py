@@ -28,16 +28,17 @@ def player_catalog(binary, output):
             thumb = ""
             for seed in seeds:
                 target = cache / f"{name}-{seed}.png"
-                if not target.exists() or target.stat().st_mtime_ns < binary_stamp:
+                reference = target.with_suffix(".json")
+                if not reference.exists() or not target.exists() or target.stat().st_mtime_ns < binary_stamp:
                     subprocess.run(
                         [binary, "--mode", name, "--seed", str(seed), "--w", "28", "--h", "16",
-                         "--watch-sheet", target],
+                         "--watch-sheet", target, "--atlas-source", reference],
                         env=env, check=True, stdout=subprocess.DEVNULL, timeout=30,
                     )
                 pixels = target.read_bytes()
                 if not thumb:
                     thumb = base64.b64encode(Sheet(pixels).thumbnail()).decode("ascii")
-                looks.append({"seed": seed, "png": base64.b64encode(pixels).decode("ascii")})
+                looks.append({"seed": seed, "source": json.loads(reference.read_text()), "png": base64.b64encode(pixels).decode("ascii")})
             return {"name": name, "family": family, "description": description, "looks": looks, "thumb": thumb}
 
         with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 2)) as pool:

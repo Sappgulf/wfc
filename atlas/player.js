@@ -3,7 +3,13 @@
   "use strict";
   const $ = id => document.getElementById(id);
   const scenes = JSON.parse($("world-catalog").textContent);
-  if (!scenes.length) return;
+  if (!scenes.length) {
+    $("open-watch").hidden = true;
+    $("share-gallery").disabled = true;
+    document.body.dataset.view = "edit";
+    $("open-editor").setAttribute("aria-pressed", "true");
+    return;
+  }
   const canvas = $("scene-canvas");
   const context = canvas.getContext("2d", { alpha: false });
   const viewport = document.querySelector(".scene-viewport");
@@ -13,7 +19,7 @@
   let look = 0, frame = 0, playing = true, auto = false, active = false;
   let image = null, request = 0, tick = 0, accumulated = 0, timeInWorld = 0, previous = null;
   const renderer = window.webkit?.messageHandlers?.renderWorld;
-  let pendingSeed = null;
+  let pendingSeed = null, selectedSource = null;
   if (renderer) $("scene-look").textContent = "New seed";
 
   const title = name => name.charAt(0).toUpperCase() + name.slice(1);
@@ -38,6 +44,7 @@
 
   function installFrame(loaded) {
     image = loaded;
+    schedule();
     canvas.width = loaded.naturalWidth / 8;
     canvas.height = loaded.naturalHeight / 4;
     frame = playing ? 0 : FIRST_IDLE;
@@ -81,6 +88,7 @@
     selected = (index + scenes.length) % scenes.length;
     look = variant;
     const scene = scenes[selected], take = scene.looks[look], id = ++request;
+    selectedSource = take.source;
     previous = null;
     accumulated = timeInWorld = 0;
     $("scene-name").textContent = title(scene.name);
@@ -145,12 +153,20 @@
 
   function play(value) {
     playing = value;
+    schedule();
     previous = null;
     $("scene-play").textContent = value ? "Pause" : "Play";
   }
 
+  function schedule() {
+    cancelAnimationFrame(tick);
+    tick = active && playing && image && !document.hidden ? requestAnimationFrame(advance) : 0;
+    previous = null;
+  }
+  document.addEventListener("visibilitychange", schedule);
   function advance(now) {
-    if (!active) return;
+    tick = 0;
+    if (!active || !playing || document.hidden || !image) return;
     tick = requestAnimationFrame(advance);
     const delta = previous === null ? 0 : Math.min(180, now - previous);
     previous = now;
@@ -166,21 +182,21 @@
   }
 
   function setView(watch) {
-    if (watch === active && document.body.dataset.view === (watch ? "watch" : "edit")) {
-      if (watch && !tick) tick = requestAnimationFrame(advance);
-      return;
-    }
     active = watch;
     document.body.dataset.view = watch ? "watch" : "edit";
     $("open-watch").setAttribute("aria-pressed", String(watch));
     $("open-editor").setAttribute("aria-pressed", String(!watch));
-    previous = null;
-    cancelAnimationFrame(tick);
-    tick = watch ? requestAnimationFrame(advance) : 0;
+    schedule();
+    document.dispatchEvent(new CustomEvent("atlas:view", { detail: watch ? "watch" : "edit" }));
   }
 
   $("open-watch").addEventListener("click", () => setView(true));
-  $("open-editor").addEventListener("click", () => setView(false));
+  $("open-editor").addEventListener("click", () => {
+    if (active) {
+      document.dispatchEvent(new CustomEvent("atlas:watch-edit", {detail: selectedSource}));
+      setView(false);
+    }
+  });
   $("scene-search").addEventListener("input", listWorlds);
   $("scene-prev").addEventListener("click", () => choose(selected - 1));
   $("scene-next").addEventListener("click", () => choose(selected + 1));
@@ -200,13 +216,16 @@
     renderer.postMessage({ mode: scenes[selected].name, seed: String(seed), request: String(++request) });
   });
 
-  window.receiveWorldSheet = async (id, png) => {
+  window.receiveWorldSheet = async (id, png, reference) => {
     if (id !== String(request) || pendingSeed === null) return;
     const seed = pendingSeed;
     try {
       if (!png) throw new Error("render failed");
+      const verified = Atlas.validateSource(JSON.parse(reference));
+      if (verified.mode !== scenes[selected].name || verified.seed !== String(seed)) throw new Error("Reference mismatch");
       const loaded = await source(scenes[selected], { seed, png });
       if (id !== String(request)) return;
+      selectedSource = verified;
       installFrame(loaded);
       accumulated = timeInWorld = 0;
       $("scene-seed").textContent = "Seed " + seed;
@@ -247,7 +266,7 @@
 
   listWorlds();
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) play(false);
-  const startsInEditor = JSON.parse($("atlas-data").textContent) !== null;
+  const startsInEditor = JSON.parse($("atlas-data").textContent) !== null || document.body.dataset.recovered === "true";
   setView(!startsInEditor);
   if (startsInEditor) $("open-watch").addEventListener("click", () => choose(selected), { once: true });
   else choose(selected);

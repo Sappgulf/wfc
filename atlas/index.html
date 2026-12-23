@@ -20,10 +20,11 @@
   <div class="bar-actions editor-only">
     <label class="seed tools-only">Seed <input id="seed" type="number" step="1" value="4242"></label>
     <button id="generate" class="tools-only">Regenerate</button>
+    <output id="draft-status" role="status"></output><button id="restore-draft" hidden>Recover my edits</button><button id="history-back" disabled>Undo</button><button id="history-forward" disabled>Redo</button>
     <button id="save">Save project</button>
     <button id="open-project">Open project</button>
     <input id="open" type="file" accept=".atlas,.json" hidden>
-    <button id="workspace" aria-pressed="false" aria-controls="editor-tools inspector">All tools</button>
+    <button id="workspace" aria-pressed="false" aria-controls="editor-tools inspector">Studio tools</button>
   </div>
 </header>
 <section id="watch" class="player-shell" aria-label="World player">
@@ -113,6 +114,7 @@
   </div>
 </section>
 <aside id="guide" class="simple-only" aria-labelledby="guide-title">
+  <section id="switch-world" hidden><h3 id="switch-title"></h3><p>Your current map is still open. Start a different map only if you want to; Undo brings this one back.</p><button id="switch-confirm">Start this world</button><button id="switch-dismiss">Keep current map</button></section>
   <div class="guide-step" aria-live="polite">
     <h2 id="guide-title">Place your first station</h2>
     <p id="guide-instruction">Click a spot on the map. Then pick where the train should go.</p>
@@ -121,15 +123,18 @@
     <button id="guide-primary" class="primary" hidden>Add this route</button>
     <button id="guide-secondary" hidden>Undo last station</button>
     <button id="guide-example">Try an example</button>
+    <details id="brief"><summary>Field brief · Last train</summary><p>A flood cut the line between two towns. Get 40 passengers home before tick 21. You have one four-cell bridge.</p><button id="brief-start">Inspect flooded line</button><div id="brief-actions" hidden><button id="brief-bridge">Bridge the river</button><button id="brief-detour">Take the ridge detour</button><button id="brief-dispatch">Dispatch train</button><button id="brief-leave">Return to my map</button></div><output id="brief-result" role="status"></output></details>
   </div>
 </aside>
 <aside id="inspector" class="inspector tools-only" aria-label="Project inspector">
   <nav id="tabs" aria-label="Inspector tabs">
-    <button data-tab="route" aria-pressed="true">Routes</button>
-    <button data-tab="tiles">Rules</button>
-    <button data-tab="shots">Shots</button>
-    <button data-tab="share">Project</button><button data-tab="lab">Lab</button>
-  </nav>
+    <button data-tab="map-panel">Map</button><button data-tab="route" aria-pressed="true">Routes</button><button data-tab="share">Publish</button><button data-tab="advanced-panel">Advanced</button>
+  </nav><section id="map-panel" hidden><h2>Map studio</h2><p>Paint terrain, set constraints or adjust layers with Map tools. Switch to Routes to connect stations.</p></section>
+  <section id="advanced-panel" hidden><h2>Advanced workspace</h2><nav id="advanced-tabs" aria-label="Advanced tools">
+    <button data-advanced="tiles">Rules</button>
+    <button data-advanced="shots">Shots</button>
+<button data-advanced="lab">World lab</button><button data-advanced="branches-panel">Branches &amp; seeds</button>
+  </nav></section>
   <section id="route">
     <h2>Route planner</h2>
     <label>Type <select id="route-kind"><option value="rail">Rail</option><option value="road">Road</option><option value="water">Water</option><option value="circuit">Circuit</option></select></label>
@@ -148,7 +153,7 @@
     <h3>Simulation</h3>
     <div class="toolset"><button id="play">Play</button><button id="step">Step</button></div>
     <label>Tick <input id="sim-seek" type="range" min="0" max="120" value="0"></label>
-    <output id="sim-state"></output>
+    <output id="sim-state"></output><label class="check"><input id="background-sim" type="checkbox">Keep trains running away from the editor</label>
   </section>
   <section id="tiles" hidden>
     <h2>Tile rules</h2>
@@ -170,9 +175,9 @@
     <label class="check"><input id="symmetry" type="checkbox">Rotate adjacency</label>
     <label class="file">Import image<input id="learn" type="file" accept="image/*"></label>
     <h3>Collapse field guide</h3>
-    <button id="solve-rules" class="primary">Solve sample</button><button id="next-event">Next decision</button>
-    <label>Step <input id="event-seek" type="range" min="0" max="0" value="0"></label>
-    <output id="event-text"></output>
+    <button id="rule-riverbank">Try riverbank rules</button><button id="solve-rules" class="primary">Solve sample</button><button id="next-event">Next decision</button>
+    <button id="next-neighbor" disabled>Show next neighbor change</button><label>Step <input id="event-seek" type="range" min="0" max="0" value="0"></label>
+    <output id="event-text"></output><div id="alternate-tools" hidden><label>Try another tile <select id="alternate-tile"></select></label><button id="alternate-run">Branch this decision</button><button id="alternate-back" hidden>Back to original solve</button></div>
   </section>
   <section id="shots" hidden>
     <h2>Director</h2>
@@ -186,7 +191,7 @@
     <ol id="keyframes"></ol>
     <div class="toolset"><button id="play-shot">Play sequence</button><button id="film" class="primary">Export video</button></div>
   </section>
-  <section id="share" hidden>
+  <section id="branches-panel" hidden>
     <h2>Project tree</h2>
     <label>Branch name <input id="branch-name" placeholder="New alignment" maxlength="48"></label>
     <button id="branch-add">Save branch</button>
@@ -202,9 +207,9 @@
     <div id="batch-results"></div>
     <button id="batch-save" disabled>Export ranked data</button>
     <button id="contact-sheet" disabled>Export contact sheet</button>
-    <h3>Export</h3>
+    </section><section id="share" hidden><h2>Publish your map</h2><p>Share an editable offline map. The full world gallery is optional.</p>
     <button id="tiled">Download Tiled map and tiles</button>
-    <button id="share-html" class="primary">Export interactive HTML</button>
+    <button id="share-html" class="primary">Download project-only HTML</button><button id="share-gallery">Download HTML with full gallery</button>
     <button id="fork">Fork project file</button>
   </section>
   <section id="lab" hidden>

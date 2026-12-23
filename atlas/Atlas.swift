@@ -65,10 +65,10 @@ final class AtlasApplication: NSObject, NSApplicationDelegate, WKNavigationDeleg
               let text = payload["seed"], let seed = UInt32(text),
               let request = payload["request"], UInt64(request) != nil else { return }
 
-        func deliver(_ png: String) {
+        func deliver(_ png: String, _ reference: String = "") {
             view.callAsyncJavaScript(
-                "window.receiveWorldSheet(request, png)",
-                arguments: ["request": request, "png": png],
+                "window.receiveWorldSheet(request, png, reference)",
+                arguments: ["request": request, "png": png, "reference": reference],
                 in: nil, in: .page, completionHandler: nil
             )
         }
@@ -76,10 +76,11 @@ final class AtlasApplication: NSObject, NSApplicationDelegate, WKNavigationDeleg
         if previewProcess?.isRunning == true { previewProcess?.terminate() }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wfc-scene-" + UUID().uuidString)
         let output = folder.appendingPathComponent("preview.png")
+        let reference = folder.appendingPathComponent("world.json")
         let process = Process()
         process.executableURL = engine
         process.arguments = ["--mode", mode, "--seed", String(seed), "--w", "28", "--h", "16",
-                             "--watch-sheet", output.path]
+                             "--watch-sheet", output.path, "--atlas-source", reference.path]
         var environment = ProcessInfo.processInfo.environment
         environment["HOME"] = folder.path
         process.environment = environment
@@ -87,11 +88,12 @@ final class AtlasApplication: NSObject, NSApplicationDelegate, WKNavigationDeleg
         process.standardError = FileHandle.nullDevice
         process.terminationHandler = { [weak self] finished in
             let bytes = finished.terminationStatus == 0 ? try? Data(contentsOf: output) : nil
+            let source = bytes == nil ? nil : try? String(contentsOf: reference, encoding: .utf8)
             try? FileManager.default.removeItem(at: folder)
             DispatchQueue.main.async {
                 guard self?.previewProcess === finished else { return }
                 self?.previewProcess = nil
-                deliver(bytes?.base64EncodedString() ?? "")
+                deliver(bytes?.base64EncodedString() ?? "", source ?? "")
             }
         }
         do {

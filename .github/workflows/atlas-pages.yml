@@ -1,0 +1,58 @@
+name: Publish tested Atlas on Pages
+
+# Only the self-contained HTML from a published, versioned Atlas release goes
+# onto Pages. No repo contents, local state, or desktop binaries are served.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published atlas-* release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-pages
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'atlas-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Extract the verified release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^atlas-[a-zA-Z0-9._-]+$ ]]
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$commit" origin/main
+          gh release download "$TAG" --pattern 'wfc-atlas-offline.zip'
+          mkdir _site
+          unzip -p wfc-atlas-offline.zip atlas.html > _site/index.html
+          test -s _site/index.html
+          printf '%s\n' "$commit" > _site/version.txt
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v4

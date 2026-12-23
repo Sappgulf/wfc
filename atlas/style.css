@@ -216,3 +216,28 @@ body[data-view="edit"] .player-shell { display: none; }
   #scene-list button { gap: .38rem; }
   #scene-list button img { width: 48px; height: 27px; }
 }
+
+/* Keep the editor about the task in hand; expert controls stay within reach. */
+body[data-workspace=all]:not([data-panel=map-panel]) #editor-tools { display:none; }
+@media (min-width:811px) {
+  body[data-workspace=all]:not([data-panel=map-panel]) main { grid-template-columns:minmax(0,1fr) 310px; }
+}
+@media (min-width:446px) and (max-width:810px) {
+  body[data-workspace=all]:not([data-panel=map-panel]) .inspector { grid-column:1/-1; }
+}
+#advanced-tabs { display:flex; flex-wrap:wrap; gap:.35rem; }
+#draft-status, #brief-result { font-size:.82rem; color:var(--subtle); }
+#brief { margin-top:.6rem; border-top:1px solid var(--outline); padding:.7rem 0; }
+#brief summary { color:var(--gold); cursor:pointer; font-weight:650; }
+#brief-actions { display:flex; flex-wrap:wrap; gap:.35rem; }
+#brief-result { display:block; margin-top:.5rem; }
+#switch-world { padding:.6rem; margin-bottom:.75rem; border-left:3px solid var(--gold); }
+body[data-brief=true] .bar-actions,body[data-brief=true] .guide-step,body[data-brief=true] .guide-actions>button,
+body[data-brief=true] #switch-world,body[data-brief=true] #guide-pan { display:none; }
+@media (pointer:coarse),(max-width:810px) {
+  button, .file, select, input:not([type=checkbox]), summary, .guide-actions button, .scene-transport button { min-height:44px; }
+  button,#scene-prev,#scene-next { min-width:44px; }
+  summary { display:list-item; align-content:center; }
+  .checks label,label.check { min-height:44px; }
+  .bar,.bar-actions { min-width:0; flex-wrap:wrap; }
+}

@@ -30,6 +30,9 @@ class WorldPlayerVisualTests(unittest.TestCase):
             self.assertTrue(base64.b64decode(world["thumb"]).startswith(b"\x89PNG\r\n\x1a\n"))
             for look in world["looks"]:
                 name = "%s seed %s" % (world["name"], look["seed"])
+                source = look["source"]
+                self.assertEqual((source["mode"], source["seed"]), (world["name"], str(look["seed"])))
+                self.assertEqual(len(source["cells"]), source["width"] * source["height"])
                 sheet = Sheet(base64.b64decode(look["png"]))
                 if (sheet.width, sheet.height) != (256, 144):
                     failures.append(name + " has the wrong geometry")

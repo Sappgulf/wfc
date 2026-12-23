@@ -14,6 +14,11 @@ The mode registry is authoritative. Run `./wfc --list-modes` for the current
 
 ## Atlas desktop workspace
 
+[Open WFC Atlas in your browser](https://sappgulf.github.io/wfc/) or
+[download the complete offline gallery](https://github.com/Sappgulf/wfc/releases/latest).
+Unzip the download and open `atlas.html`. No install, account, or connection is
+required after the download. To build the native macOS window or browser file:
+
 ```sh
 make atlas-app    # macOS native window, stays attached to the terminal
 make atlas        # offline editor at .atlas-build/atlas.html
@@ -26,8 +31,32 @@ cycle through worlds. Pause or scrub the frame slider, or choose **Regrow**
 to replay the collapse. **New seed** generates a fresh world in the macOS
 app. The offline browser build includes two rendered seeds for each world.
 
-Choose **Edit** to open the map editor. **All tools** opens the full editor,
-and **Simple view** returns to the map without changing the project.
+Choose **Edit** to bring that exact seed and native cell reference into the editor.
+The colored cells are a read-only reference over Atlas terrain, not a claim that
+all 37 native solvers run in JavaScript. If another map is open, choose whether
+to keep it or start the selected world. Undo can bring it back.
+
+Use **Studio tools → Map / Routes / Publish / Advanced** to switch tasks;
+**Guided map** returns to the two-station workflow. Under **Field brief · Last
+train**, choose how to repair a flooded crossing, then dispatch the train before
+its deadline. The brief uses the routing and timetable engines without changing
+your project. In **Advanced → Rules**, follow a neighbor that rejected a tile
+or branch a collapse decision. Try the riverbank sample to see edges in action.
+
+Undo/Redo groups a brush stroke into one edit. Local device drafts recover on
+reload when the browser permits storage; keep a portable **Save project** copy
+for long-term use. The indicator separates the local backup from edits not in
+your last file copy. “File copy requested” means you still need to finish the
+browser download or native save dialog. An exported map opens its embedded version first and offers
+**Recover my edits** if this device has a local draft. In **Publish**, choose
+project-only HTML to share the interactive map without the entire gallery, or
+include all gallery worlds. Both variants work offline. Hidden simulations
+pause by default; background running is opt-in.
+
+To run the optional desktop Chromium and touch WebKit release journeys in
+disposable profiles, first build with `make atlas` and make Playwright and its
+two engines available. Run `node tests/atlas-browser.mjs`; set
+`PLAYWRIGHT_MODULE` to its absolute `index.mjs` if installed outside this repo.
 
 Atlas is an offline map editor with its own portable `.atlas` projects.
 It accepts an existing WFC world as a reference layer without changing the
@@ -68,7 +97,7 @@ against the procedural Atlas terrain. The terminal tool continues to use
 
 ## World Lab and shared projects
 
-Choose **All tools → Lab** in Atlas or open the same editable project in WFC Terminal. The
+Choose **Studio tools → Advanced → World lab** in Atlas or open the same editable project in WFC Terminal. The
 terminal editor needs Node.js 18 or newer and the source checkout. It shares
 the generator and project validation with the macOS and offline browser
 editors.
