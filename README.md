@@ -15,9 +15,11 @@ The mode registry is authoritative. Run `./wfc --list-modes` for the current
 ## Atlas desktop workspace
 
 [Open Atlas in your browser](https://wfc-atlas.vercel.app/) or
-[download the complete offline gallery from Releases](https://github.com/Sappgulf/wfc/releases/latest).
+[download the matching offline gallery](https://wfc-atlas.vercel.app/wfc-atlas-offline.zip).
 Unzip the download and open `atlas.html`. No install, account, or connection is
-required after the download. To build the native macOS window or browser file:
+required after the download. The
+[original offline release](https://github.com/Sappgulf/wfc/releases/tag/atlas-2026.12.22)
+is still archived on GitHub. To build the native macOS window or browser file:
 
 ```sh
 make atlas-app    # macOS native window, stays attached to the terminal
